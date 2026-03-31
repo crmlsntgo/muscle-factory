@@ -1,0 +1,149 @@
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import { ActiveUserProvider } from './context/ActiveUserContext';
+import { LockdownProvider, useLockdown } from './context/LockdownContext';
+import { useAuth } from './context/AuthContext';
+import { Toaster } from 'react-hot-toast';
+
+import AppLayout from './components/Layout/AppLayout';
+import ProtectedRoute from './components/Auth/ProtectedRoute';
+
+import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import LandingPage from './pages/LandingPage';
+import DashboardPage from './pages/DashboardPage';
+import CalculatorPage from './pages/CalculatorPage';
+import ProgressPage from './pages/ProgressPage';
+import NutritionPage from './pages/NutritionPage';
+import FoodLogPage from './pages/FoodLogPage';
+import ClientPage from './pages/ClientPage';
+import ProfilePage from './pages/ProfilePage';
+import MembershipPage from './pages/MembershipPage';
+import AdminUsersPage from './pages/AdminUsersPage';
+import GymLogsPage from './pages/GymLogsPage';
+import AdminControlPage from './pages/AdminControlPage';
+import LockdownUnlockPage from './pages/LockdownUnlockPage';
+import { LOCKDOWN_UNLOCK_PATH } from './utils/lockdownConfig';
+
+function AppToaster() {
+  const location = useLocation();
+  const isMarketingRoute =
+    location.pathname === '/' || location.pathname === '/login' || location.pathname === '/register';
+
+  return (
+    <Toaster
+      position="top-right"
+      containerStyle={{
+        top: isMarketingRoute ? '7rem' : '4.5rem',
+        right: '1rem',
+        zIndex: 110,
+      }}
+      toastOptions={{
+        style: { background: '#ffffff', color: '#7f1d1d', border: '1px solid #fecdd3' },
+      }}
+    />
+  );
+}
+
+function LockdownGuard() {
+  const location = useLocation();
+  const { lockdownActive } = useLockdown();
+  const { user, isAdmin, loading } = useAuth();
+
+  if (!lockdownActive) return null;
+  if (loading) return null;
+  if (!user || !isAdmin) return null;
+
+  const allowedPaths = ['/gym-logs', LOCKDOWN_UNLOCK_PATH];
+  if (allowedPaths.includes(location.pathname)) return null;
+
+  return <Navigate to="/gym-logs" replace />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <ActiveUserProvider>
+        <LockdownProvider>
+          <BrowserRouter>
+            <AppToaster />
+            <LockdownGuard />
+            <Routes>
+            {/* Public */}
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+
+            {/* Protected */}
+            <Route
+              element={
+                <ProtectedRoute>
+                  <AppLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/calculator" element={<CalculatorPage />} />
+              <Route path="/progress" element={<ProgressPage />} />
+              <Route path="/nutrition" element={<NutritionPage />} />
+              <Route path="/food-log" element={<FoodLogPage />} />
+              <Route
+                path="/client"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <ClientPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/memberships"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <MembershipPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin-users"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <AdminUsersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/gym-logs"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <GymLogsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin-control"
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <AdminControlPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path={LOCKDOWN_UNLOCK_PATH}
+                element={
+                  <ProtectedRoute requireAdmin>
+                    <LockdownUnlockPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/profile" element={<ProfilePage />} />
+            </Route>
+
+            {/* Catch-all */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </LockdownProvider>
+      </ActiveUserProvider>
+    </AuthProvider>
+  );
+}

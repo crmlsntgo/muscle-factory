@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #ffe4e6;
+}
+::-webkit-scrollbar-thumb {
+  background: #f43f5e;
+  border-radius: 3px;
+}
+
+/* Smooth transitions */
+* {
+  scroll-behavior: smooth;
+}
+
+/* Number input spinners hidden */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Date picker icon visibility on light inputs */
+.calendar-icon-white {
+  color-scheme: light;
+}
+
+.calendar-icon-white::-webkit-calendar-picker-indicator {
+  filter: invert(19%) sepia(89%) saturate(2383%) hue-rotate(343deg) brightness(91%) contrast(98%);
+  opacity: 1;
+  cursor: pointer;
+}
