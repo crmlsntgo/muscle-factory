@@ -5,9 +5,13 @@ import {
   FaArrowRight,
   FaCheckCircle,
   FaEnvelope,
+  FaFacebookF,
+  FaInstagram,
+  FaLinkedinIn,
   FaPhoneAlt,
   FaRegClock,
 } from 'react-icons/fa';
+import { FaTiktok } from 'react-icons/fa6';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
 import landingLogo from '../../landinglogo.png';
 
@@ -42,6 +46,9 @@ const plans = [
   },
 ];
 
+const CONTACT_FORM_ENDPOINT = (import.meta.env.VITE_CONTACT_FORM_ENDPOINT || '').trim();
+const CONTACT_RECEIVER_EMAIL = (import.meta.env.VITE_CONTACT_RECEIVER_EMAIL || '').trim();
+
 export default function LandingPage() {
   const [form, setForm] = useState({ name: '', email: '', message: '' });
   const [sending, setSending] = useState(false);
@@ -52,16 +59,79 @@ export default function LandingPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.email.trim() || !form.message.trim()) {
+    const name = form.name.trim();
+    const email = form.email.trim();
+    const message = form.message.trim();
+
+    if (!name || !email || !message) {
       toast.error('Please complete all contact fields.');
       return;
     }
 
+    const triggerMailFallback = () => {
+      if (!CONTACT_RECEIVER_EMAIL || CONTACT_RECEIVER_EMAIL.includes('your-email@example.com')) {
+        return false;
+      }
+
+      const subject = encodeURIComponent(`New Gym Inquiry From ${name}`);
+      const body = encodeURIComponent(
+        `Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`
+      );
+      window.location.href = `mailto:${CONTACT_RECEIVER_EMAIL}?subject=${subject}&body=${body}`;
+      return true;
+    };
+
+    if (!CONTACT_FORM_ENDPOINT || CONTACT_FORM_ENDPOINT.includes('your_form_id')) {
+      const opened = triggerMailFallback();
+      if (opened) {
+        toast.success('Opened your email app to send this message.');
+      } else {
+        toast.error('Contact service is not configured yet. Add VITE_CONTACT_FORM_ENDPOINT in .env.');
+      }
+      return;
+    }
+
     setSending(true);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    setSending(false);
-    setForm({ name: '', email: '', message: '' });
-    toast.success('Thanks! We will reach out shortly.');
+    try {
+      const response = await fetch(CONTACT_FORM_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          name,
+          email,
+          message,
+          source: 'mutant-factory-landing-page',
+        }),
+      });
+
+      let result = null;
+      try {
+        result = await response.json();
+      } catch {
+        result = null;
+      }
+
+      if (!response.ok) {
+        const apiMessage = result?.errors?.[0]?.message || result?.error;
+        throw new Error(apiMessage || 'Failed to send message');
+      }
+
+      setForm({ name: '', email: '', message: '' });
+      toast.success('Thanks! Your message has been sent.');
+    } catch (err) {
+      console.error('Contact submit error', err);
+      const opened = triggerMailFallback();
+      if (opened) {
+        toast('Form service unavailable. Opened your email app instead.');
+      } else {
+        toast.error('Failed to send message. Please try again.');
+      }
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -242,6 +312,7 @@ export default function LandingPage() {
                   onChange={(e) => handleChange('name', e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
                   placeholder="Your full name"
+                  required
                 />
               </div>
 
@@ -253,6 +324,7 @@ export default function LandingPage() {
                   onChange={(e) => handleChange('email', e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
                   placeholder="name@company.com"
+                  required
                 />
               </div>
 
@@ -263,6 +335,7 @@ export default function LandingPage() {
                   onChange={(e) => handleChange('message', e.target.value)}
                   className="min-h-28 w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
                   placeholder="Tell us what you need help with"
+                  required
                 />
               </div>
 
@@ -340,6 +413,38 @@ export default function LandingPage() {
                   <FaRegClock className="text-red-400" /> Mon-Fri, 8:00 AM - 6:00 PM
                 </li>
               </ul>
+
+              <p className="mt-5 text-sm font-semibold uppercase tracking-widest text-slate-400">Follow Us</p>
+              <div className="mt-3 flex items-center gap-3 text-slate-300">
+                <a
+                  href="#"
+                  aria-label="Facebook"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
+                >
+                  <FaFacebookF size={14} />
+                </a>
+                <a
+                  href="#"
+                  aria-label="Instagram"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
+                >
+                  <FaInstagram size={15} />
+                </a>
+                <a
+                  href="#"
+                  aria-label="TikTok"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
+                >
+                  <FaTiktok size={14} />
+                </a>
+                <a
+                  href="#"
+                  aria-label="LinkedIn"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
+                >
+                  <FaLinkedinIn size={14} />
+                </a>
+              </div>
             </div>
           </div>
 
