@@ -14,6 +14,7 @@ export default function RegisterPage() {
   const [emailError, setEmailError] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -38,6 +39,7 @@ export default function RegisterPage() {
     const pwErr = validatePassword(password);
     if (pwErr) return toast.error(pwErr);
     if (password !== confirm) return toast.error('Passwords do not match');
+    if (!acceptedLegal) return toast.error('You must agree to the Terms of Use and Privacy Policy');
 
     setLoading(true);
     try {
@@ -147,19 +149,38 @@ export default function RegisterPage() {
               </div>
             </div>
 
+            <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2.5">
+              <label className="flex items-start gap-3 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={acceptedLegal}
+                  onChange={(e) => setAcceptedLegal(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-700 focus:ring-red-400"
+                  required
+                />
+                <span>
+                  I understand and agree to the{' '}
+                  <Link to="/legal/terms-and-privacy" className="text-red-700 hover:underline">
+                    Terms of Use
+                  </Link>{' '}
+                  and{' '}
+                  <Link to="/legal/terms-and-privacy" className="text-red-700 hover:underline">
+                    Privacy Policy
+                  </Link>
+                  .
+                </span>
+              </label>
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !acceptedLegal}
               className="w-full py-3 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-semibold transition-colors"
             >
               {loading ? 'Creating account…' : 'Create Account'}
             </button>
 
-            <p className="text-center text-slate-600 text-sm">
-              <Link to="/login" className="text-red-700 hover:underline">
-                Forgot password?
-              </Link>
-            </p>
+            
 
             <p className="text-center text-slate-600 text-sm">
               Already have an account?{' '}

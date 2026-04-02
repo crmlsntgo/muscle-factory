@@ -4,8 +4,10 @@ import { FaUserCircle } from 'react-icons/fa';
 import landingLogo from '../../../landinglogo.png';
 
 const links = [
+  { id: 'locations', label: 'Locations' },
   { id: 'membership', label: 'Membership' },
   { id: 'about', label: 'About Us' },
+  { id: 'reviews', label: 'Reviews' },
   { id: 'contact', label: 'Contact' },
 ];
 
@@ -48,7 +50,7 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-[140] border-b border-slate-200/85 bg-white/90 backdrop-blur-lg transition-transform duration-300 ${
+      className={`fixed inset-x-0 top-0 z-[1200] border-b border-slate-200/85 bg-white/90 backdrop-blur-lg transition-transform duration-300 ${
         isVisible ? 'translate-y-0' : '-translate-y-full'
       }`}
     >

@@ -377,9 +377,9 @@ export default function GymLogsPage() {
       <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img src="/landinglogo.png" alt="Mutant Factory" className="h-12 w-12 object-contain" />
+            <img src="/landinglogo.png" alt="Muscle Factory" className="h-12 w-12 object-contain" />
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">Mutant Factory Gym Logs</h1>
+              <h1 className="text-2xl font-bold text-slate-900">Muscle Factory Gym Logs</h1>
               <p className="text-sm text-slate-600">
                 Manage member attendance records and approval status for gym activity.
               </p>

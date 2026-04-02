@@ -103,7 +103,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={handleForgotPassword}
                 disabled={resetting}
-                className="text-sm text-black-700 hover:underline disabled:opacity-50"
+                className="text-sm text-red-700 hover:underline disabled:opacity-50"
               >
                 {resetting ? 'Sending reset email...' : 'Forgot password?'}
               </button>
