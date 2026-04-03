@@ -119,7 +119,7 @@ export default function Sidebar() {
   if (!user) return null;
 
   return (
-    <aside className="w-full md:w-64 md:shrink-0 border-b md:border-b-0 md:border-r border-red-100 bg-white/90 md:sticky md:top-0 md:h-full md:relative md:z-[180]">
+    <aside className="hidden md:block md:w-64 md:shrink-0 md:border-r border-red-100 bg-white/90 md:sticky md:top-0 md:h-full md:relative md:z-[180]">
       <div className="h-full flex flex-col px-4 py-4 md:py-6">
         <div className="md:sticky md:top-4 space-y-4">
           <div>

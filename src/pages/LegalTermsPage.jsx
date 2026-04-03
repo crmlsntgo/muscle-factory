@@ -60,14 +60,7 @@ export default function LegalTermsPage() {
             </p>
           </section>
 
-          <div className="pt-2">
-            <Link
-              to="/register"
-              className="inline-flex items-center px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-semibold transition-colors"
-            >
-              Back to Register
-            </Link>
-          </div>
+          
         </div>
       </div>
     </div>

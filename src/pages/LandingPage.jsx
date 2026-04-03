@@ -123,6 +123,15 @@ export default function LandingPage() {
   const [sending, setSending] = useState(false);
   const [gymQuery, setGymQuery] = useState('');
   const [selectedGymId, setSelectedGymId] = useState('');
+  const [heroVisible, setHeroVisible] = useState(false);
+  const [visibleSections, setVisibleSections] = useState({
+    locations: false,
+    membership: false,
+    about: false,
+    reviews: false,
+    contact: false,
+  });
+  const [membershipStage, setMembershipStage] = useState(0);
   const [heroLineIndex, setHeroLineIndex] = useState(0);
   const [retentionValue, setRetentionValue] = useState(0);
   const [goalHitValue, setGoalHitValue] = useState(0);
@@ -133,6 +142,7 @@ export default function LandingPage() {
   const [visibleTestimonialsCount, setVisibleTestimonialsCount] = useState(3);
   const testimonialDragStartRef = useRef(0);
   const countTimersRef = useRef([]);
+  const sectionRefs = useRef({});
 
   const maxCarouselIndex = Math.max(testimonials.length - visibleTestimonialsCount, 0);
 
@@ -146,6 +156,49 @@ export default function LandingPage() {
       return name.includes(term) || address.includes(term);
     });
   }, [gymQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setHeroVisible(true), 60);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+
+          const key = entry.target.dataset.reveal;
+          if (!key) return;
+
+          setVisibleSections((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+          observer.unobserve(entry.target);
+        });
+      },
+      {
+        threshold: 0.2,
+        rootMargin: '0px 0px -8% 0px',
+      }
+    );
+
+    Object.values(sectionRefs.current).forEach((node) => {
+      if (node) observer.observe(node);
+    });
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!visibleSections.membership) return;
+
+    const stageOne = setTimeout(() => setMembershipStage(1), 760);
+    const stageTwo = setTimeout(() => setMembershipStage(2), 1360);
+
+    return () => {
+      clearTimeout(stageOne);
+      clearTimeout(stageTwo);
+    };
+  }, [visibleSections.membership]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -251,6 +304,22 @@ export default function LandingPage() {
 
   const mapCenter = selectedGym ? [selectedGym.lat, selectedGym.lng] : defaultMapCenter;
   const mapZoom = selectedGym ? 16 : 12;
+
+  const setSectionRef = (key) => (node) => {
+    sectionRefs.current[key] = node;
+  };
+
+  const revealClass = (key) =>
+    visibleSections[key]
+      ? 'opacity-100 translate-y-0'
+      : 'opacity-0 translate-y-8';
+
+  const revealStyle = (key, delay = 0) => ({
+    transitionProperty: 'opacity, transform',
+    transitionDuration: '720ms',
+    transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    transitionDelay: visibleSections[key] ? `${delay}ms` : '0ms',
+  });
 
   const goToNextTestimonial = () => {
     setTestimonialIndex((prev) => (prev >= maxCarouselIndex ? 0 : prev + 1));
@@ -372,6 +441,41 @@ export default function LandingPage() {
     }
   };
 
+  const starterPlan = plans.find((plan) => plan.name === 'Starter') || plans[0];
+  const performancePlan = plans.find((plan) => plan.featured) || plans[1] || plans[0];
+  const elitePlan = plans.find((plan) => plan.name === 'Elite') || plans[plans.length - 1];
+
+  const renderPlanCard = (plan, extraClass = '') => (
+    <article
+      key={`${plan.name}-${extraClass}`}
+      className={`rounded-3xl border p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${
+        plan.featured
+          ? 'border-red-400 bg-gradient-to-b from-red-50 to-white shadow-lg shadow-red-100/70'
+          : 'border-slate-200 bg-white'
+      } ${extraClass}`}
+    >
+      {plan.featured && (
+        <p className="mb-4 inline-flex rounded-full bg-red-700 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-white">
+          Most Popular
+        </p>
+      )}
+      <h3 className="text-xl font-bold text-slate-900">{plan.name}</h3>
+      <p className="mt-2 text-slate-600">{plan.description}</p>
+      <p className="mt-5 text-4xl font-black text-slate-900">
+        {plan.price}
+        <span className="text-lg font-semibold text-slate-500">{plan.period}</span>
+      </p>
+      <ul className="mt-6 space-y-3">
+        {plan.features.map((feature) => (
+          <li key={feature} className="flex items-start gap-2 text-sm text-slate-700">
+            <FaCheckCircle className="mt-0.5 text-red-600" />
+            <span>{feature}</span>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -382,7 +486,11 @@ export default function LandingPage() {
       <MarketingNavbar hideOnScroll />
 
       <main className="relative mx-auto max-w-7xl px-4 pt-40 pb-14 sm:px-6 lg:px-8 lg:pt-44 lg:pb-20 space-y-24">
-        <section className="grid gap-12 lg:grid-cols-[1.1fr_0.9fr] items-center">
+        <section
+          className={`grid gap-12 lg:grid-cols-[1.1fr_0.9fr] items-center transition-all duration-700 ease-out transform-gpu ${
+            heroVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
+          }`}
+        >
           <div className="space-y-7">
             <p className="inline-flex items-center rounded-full bg-red-100 px-4 py-1 text-xs font-semibold uppercase tracking-widest text-red-700">
               Precision Training Platform
@@ -434,7 +542,10 @@ export default function LandingPage() {
 
         <section
           id="locations"
-          className="scroll-mt-28 rounded-[2rem] border border-slate-200 bg-white from-slate-950 via-slate-950 to-slate-900 px-5 py-8 sm:px-7 lg:px-8"
+          data-reveal="locations"
+          ref={setSectionRef('locations')}
+          style={revealStyle('locations')}
+          className={`scroll-mt-28 rounded-[2rem] border border-slate-200 bg-white from-slate-950 via-slate-950 to-slate-900 px-5 py-8 sm:px-7 lg:px-8 transition-all transform-gpu ${revealClass('locations')}`}
         >
           <div className="mx-auto space-y-7">
             <div className="text-center">
@@ -592,7 +703,13 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="membership" className="space-y-8 scroll-mt-28">
+        <section
+          id="membership"
+          data-reveal="membership"
+          ref={setSectionRef('membership')}
+          style={revealStyle('membership')}
+          className={`space-y-8 scroll-mt-28 transition-all transform-gpu ${revealClass('membership')}`}
+        >
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Membership</p>
@@ -606,42 +723,66 @@ export default function LandingPage() {
             </Link>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            {plans.map((plan) => (
-              <article
-                key={plan.name}
-                className={`rounded-3xl border p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${
-                  plan.featured
-                    ? 'border-red-400 bg-gradient-to-b from-red-50 to-white shadow-lg shadow-red-100/70'
-                    : 'border-slate-200 bg-white'
+          <div className="hidden lg:grid lg:grid-cols-3 gap-6 items-start">
+            <div
+              className={`relative transition-all duration-700 ease-out ${
+                membershipStage >= 2
+                  ? 'opacity-100 translate-x-0 scale-100 z-30'
+                  : 'opacity-0 translate-x-[112%] scale-90 z-10'
+              }`}
+            >
+              {renderPlanCard(starterPlan)}
+            </div>
+
+            <div
+              className={`relative transition-all duration-700 ease-out ${
+                membershipStage >= 1
+                  ? 'opacity-100 scale-100 translate-y-0 z-30'
+                  : 'opacity-0 scale-75 translate-y-8 z-20'
+              }`}
+            >
+              {renderPlanCard(performancePlan)}
+            </div>
+
+            <div
+              className={`relative transition-all duration-700 ease-out ${
+                membershipStage >= 2
+                  ? 'opacity-100 translate-x-0 scale-100 z-30'
+                  : 'opacity-0 -translate-x-[112%] scale-90 z-10'
+              }`}
+            >
+              {renderPlanCard(elitePlan)}
+            </div>
+          </div>
+
+          <div className="grid gap-6 lg:hidden">
+            {[performancePlan, starterPlan, elitePlan].map((plan, index) => (
+              <div
+                key={`${plan.name}-mobile`}
+                className={`transition-all duration-500 ease-out ${
+                  visibleSections.membership ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
                 }`}
+                style={{ transitionDelay: visibleSections.membership ? `${220 + index * 140}ms` : '0ms' }}
               >
-                {plan.featured && (
-                  <p className="mb-4 inline-flex rounded-full bg-red-700 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-white">
-                    Most Popular
-                  </p>
-                )}
-                <h3 className="text-xl font-bold text-slate-900">{plan.name}</h3>
-                <p className="mt-2 text-slate-600">{plan.description}</p>
-                <p className="mt-5 text-4xl font-black text-slate-900">
-                  {plan.price}
-                  <span className="text-lg font-semibold text-slate-500">{plan.period}</span>
-                </p>
-                <ul className="mt-6 space-y-3">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-sm text-slate-700">
-                      <FaCheckCircle className="mt-0.5 text-red-600" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </article>
+                {renderPlanCard(plan)}
+              </div>
             ))}
           </div>
         </section>
 
-        <section id="about" className="scroll-mt-28 grid gap-8 lg:grid-cols-[1fr_1fr] items-stretch">
-          <div className="rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70">
+        <section
+          id="about"
+          data-reveal="about"
+          ref={setSectionRef('about')}
+          style={revealStyle('about')}
+          className={`scroll-mt-28 grid gap-8 lg:grid-cols-[1fr_1fr] items-stretch transition-all transform-gpu ${revealClass('about')}`}
+        >
+          <div
+            className={`rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70 transition-all duration-700 ease-out ${
+              visibleSections.about ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-10'
+            }`}
+            style={{ transitionDelay: visibleSections.about ? '760ms' : '0ms' }}
+          >
             <p className="text-sm font-semibold uppercase tracking-widest text-red-700">About Us</p>
             <h2 className="mt-2 text-3xl font-bold text-slate-900">A Coaching-First Platform That Scales</h2>
             <p className="mt-4 text-slate-600 leading-relaxed">
@@ -684,7 +825,10 @@ export default function LandingPage() {
 
         <section
           id="reviews"
-          className="scroll-mt-28 rounded-3xl border border-slate-200 bg-gradient-to-b from-white to-rose-50/40 p-7 shadow-lg shadow-slate-200/70"
+          data-reveal="reviews"
+          ref={setSectionRef('reviews')}
+          style={revealStyle('reviews')}
+          className={`scroll-mt-28 rounded-3xl border border-slate-200 bg-gradient-to-b from-white to-rose-50/40 p-7 shadow-lg shadow-slate-200/70 transition-all transform-gpu ${revealClass('reviews')}`}
         >
           <div className="space-y-7">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -772,7 +916,13 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="contact" className="scroll-mt-28 rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70">
+        <section
+          id="contact"
+          data-reveal="contact"
+          ref={setSectionRef('contact')}
+          style={revealStyle('contact')}
+          className={`scroll-mt-28 rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70 transition-all transform-gpu ${revealClass('contact')}`}
+        >
           <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Contact</p>
@@ -785,7 +935,7 @@ export default function LandingPage() {
                   <FaEnvelope className="text-red-600" /> support@mutantfactory.com
                 </p> <br></br>
                 <p className="inline-flex items-center gap-2">
-                  <FaPhoneAlt className="text-red-600" /> +1 (555) 318-4477
+                  <FaPhoneAlt className="text-red-600" /> +63 999 123 4567
                 </p> <br></br>
                 <p className="inline-flex items-center gap-2">
                   <FaRegClock className="text-red-600" /> Mon-Sat, 8:00 AM - 10:00 PM
@@ -897,7 +1047,7 @@ export default function LandingPage() {
                   <FaEnvelope className="text-red-400" /> support@mutantfactory.com
                 </li>
                 <li className="inline-flex items-center gap-2">
-                  <FaPhoneAlt className="text-red-400" /> +1 (555) 318-4477
+                  <FaPhoneAlt className="text-red-400" /> +63 999 123 4567
                 </li>
                 <li className="inline-flex items-center gap-2">
                   <FaRegClock className="text-red-400" /> Mon-Fri, 8:00 AM - 6:00 PM
@@ -942,8 +1092,8 @@ export default function LandingPage() {
             <p>© {new Date().getFullYear()} Muscle Factory. All rights reserved.</p>
             <div className="flex items-center gap-4">
               <a href="#contact" className="transition-colors duration-300 hover:text-red-300">Support</a>
-              <a href="#" className="transition-colors duration-300 hover:text-red-300">Privacy</a>
-              <a href="#" className="transition-colors duration-300 hover:text-red-300">Terms</a>
+              <a href="/legal/terms-and-privacy" className="transition-colors duration-300 hover:text-red-300">Privacy</a>
+              <a href="/legal/terms-and-privacy" className="transition-colors duration-300 hover:text-red-300">Terms</a>
             </div>
           </div>
         </div>

@@ -1,14 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { FaDumbbell } from 'react-icons/fa';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  FaBars,
+  FaDumbbell,
+  FaSignOutAlt,
+  FaTimes,
+} from 'react-icons/fa';
 import { HiOutlineBell } from 'react-icons/hi';
+import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
+import { useActiveUser } from '../../context/ActiveUserContext';
+import { useLockdown } from '../../context/LockdownContext';
+import { logoutUser } from '../../services/authService';
+import ConfirmModal from '../Common/ConfirmModal';
 import {
   createNotificationIfMissing,
   getMemberships,
   getNotificationsForUser,
   markNotificationAsRead,
 } from '../../services/firestoreService';
+
+const MEMBER_PAGE_LINKS = [
+  { to: '/dashboard', label: 'Dashboard' },
+  { to: '/calculator', label: 'Calculator' },
+  { to: '/progress', label: 'Progress' },
+  { to: '/nutrition', label: 'Nutrition' },
+  { to: '/food-log', label: 'Food Log' },
+];
+
+const ADMIN_PAGE_LINKS = [
+  { to: '/client', label: 'Client' },
+  { to: '/memberships', label: 'Memberships' },
+  { to: '/gym-logs', label: 'Gym Logs' },
+];
 
 const MEMBER_SYSTEM_ALERTS = [
   {
@@ -99,9 +123,6 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
 
   return (
     <div className="relative overflow-hidden border-b border-red-100/60">
-      <div className="absolute inset-0 flex items-center justify-end pr-4 text-[11px] font-medium text-red-700">
-        
-      </div>
       <button
         type="button"
         onClick={handleClick}
@@ -131,14 +152,38 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
 
 export default function Navbar() {
   const { user, isAdmin } = useAuth();
+  const { activeUserData, clearActiveUser } = useActiveUser();
+  const { lockdownActive } = useLockdown();
+  const location = useLocation();
+  const navigate = useNavigate();
+
   const [notifications, setNotifications] = useState([]);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tab, setTab] = useState('all');
   const [hiddenIds, setHiddenIds] = useState([]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const bellButtonRef = useRef(null);
   const popoverRef = useRef(null);
 
   const hiddenStorageKey = user?.uid ? `fit_notifications_hidden_${user.uid}` : null;
+
+  const currentUserName =
+    activeUserData?.name ||
+    user?.displayName ||
+    user?.email?.split('@')?.[0] ||
+    'Account';
+
+  const memberPageLinks = useMemo(() => MEMBER_PAGE_LINKS, []);
+
+  const adminPageLinks = useMemo(() => {
+    if (!isAdmin) return [];
+    return ADMIN_PAGE_LINKS;
+  }, [isAdmin]);
+
+  const isPageDisabled = (to) => lockdownActive && to !== '/gym-logs';
 
   useEffect(() => {
     if (!hiddenStorageKey) {
@@ -335,6 +380,47 @@ export default function Navbar() {
     };
   }, [popoverOpen]);
 
+  useEffect(() => {
+    setPopoverOpen(false);
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+
+    if (mobileMenuOpen) {
+      document.body.style.overflow = 'hidden';
+    }
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    const handleResize = () => {
+      if (window.innerWidth >= 768) {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleEscape);
+    window.addEventListener('resize', handleResize);
+
+    return () => {
+      window.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [mobileMenuOpen]);
+
   const handleNotificationClick = async (notification) => {
     if (!notification.id || notification.read) return;
 
@@ -386,87 +472,300 @@ export default function Navbar() {
     await Promise.allSettled(unreadToMark.map((notification) => markNotificationAsRead(notification.id)));
   };
 
+  const handleLogoutClick = () => {
+    setMobileMenuOpen(false);
+    setLogoutModalOpen(true);
+  };
+
+  const handleLogoutCancel = () => {
+    if (loggingOut) return;
+    setLogoutModalOpen(false);
+  };
+
+  const handleLogoutConfirm = async () => {
+    setLoggingOut(true);
+    setPopoverOpen(false);
+    try {
+      await logoutUser();
+      clearActiveUser();
+      setLogoutModalOpen(false);
+      navigate('/login');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to log out. Please try again.');
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const closeMobileMenu = () => setMobileMenuOpen(false);
+
+  const handleNavigate = (path) => {
+    setMobileMenuOpen(false);
+    navigate(path);
+  };
+
   return (
-    <nav className="bg-white shadow-lg sticky top-0 z-50 border-b border-red-100">
-      <div className="w-full px-3 md:px-4">
-        <div className="flex items-center justify-between h-16 relative">
-          <Link to="/dashboard" className="flex items-center gap-2 text-slate-900 font-bold text-xl leading-none">
-            <FaDumbbell className="text-red-700" /> Muscle Factory
-          </Link>
+    <>
+      <nav className="bg-white shadow-lg sticky top-0 z-50 border-b border-red-100">
+        <div className="w-full px-3 md:px-4">
+          <div className="flex h-16 items-center justify-between gap-2">
+            <Link to="/dashboard" className="flex items-center gap-2 text-slate-900 font-bold text-xl leading-none">
+              <FaDumbbell className="text-red-700" />
+              <span className="hidden sm:inline">Muscle Factory</span>
+              <span className="sm:hidden">MF</span>
+            </Link>
 
-          <div className="relative">
-            <button
-              ref={bellButtonRef}
-              type="button"
-              onClick={() => setPopoverOpen((prev) => !prev)}
-              className="relative inline-flex items-center justify-center h-10 w-10 rounded-full bg-rose-50 hover:bg-rose-100 text-slate-700 transition-colors"
-              aria-label="Open notifications"
-            >
-              <HiOutlineBell size={22} />
-              {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-white" />
-              )}
-            </button>
-
-            {popoverOpen && (
-              <div
-                ref={popoverRef}
-                className="absolute right-0 top-12 z-[220] w-80 rounded-xl border border-red-200 bg-white shadow-2xl overflow-hidden"
-              >
-                <div className="px-4 py-3 border-b border-red-100 bg-rose-50">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm font-semibold text-slate-900">Notifications</p>
-                    <button
-                      type="button"
-                      onClick={handleClearAll}
-                      className="text-xs font-semibold text-red-700 hover:text-red-800 underline underline-offset-2"
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                  <div className="mt-2 inline-flex rounded-full bg-rose-100 p-1">
-                    <button
-                      type="button"
-                      onClick={() => setTab('all')}
-                      className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                        tab === 'all' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
-                      }`}
-                    >
-                      All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('unread')}
-                      className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                        tab === 'unread' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
-                      }`}
-                    >
-                      Unread
-                    </button>
-                  </div>
-                </div>
-
-                {popoverNotifications.length === 0 ? (
-                  <div className="px-4 py-6 text-sm text-slate-600">No notifications yet.</div>
-                ) : (
-                  <div className="max-h-80 overflow-y-auto">
-                    {popoverNotifications.map((notification) => (
-                      <SwipeableNotificationRow
-                        key={notification.id}
-                        notification={notification}
-                        onOpen={handleNotificationClick}
-                        onDismiss={handleDismissNotification}
-                      />
-                    ))}
-                  </div>
-                )}
+            <div className="relative flex items-center gap-2 sm:gap-3">
+              <div className="relative">
+                <button
+                  ref={bellButtonRef}
+                  type="button"
+                  onClick={() => {
+                    setPopoverOpen((prev) => !prev);
+                  }}
+                  className="relative inline-flex items-center justify-center h-10 w-10 rounded-full bg-rose-50 hover:bg-rose-100 text-slate-700 transition-colors"
+                  aria-label="Open notifications"
+                >
+                  <HiOutlineBell size={22} />
+                  {unreadCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-white" />
+                  )}
+                </button>
               </div>
-            )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen((prev) => !prev);
+                  setPopoverOpen(false);
+                }}
+                aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={mobileMenuOpen}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 transition-colors hover:border-red-300 hover:text-red-700 md:hidden"
+              >
+                <FaBars className="text-base" />
+              </button>
+
+              {popoverOpen && (
+                <div
+                  ref={popoverRef}
+                  className="absolute right-0 top-14 z-[220] w-[min(20rem,calc(100vw-1rem))] rounded-xl border border-red-200 bg-white shadow-2xl overflow-hidden"
+                >
+                  <div className="px-4 py-3 border-b border-red-100 bg-rose-50">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-semibold text-slate-900">Notifications</p>
+                      <button
+                        type="button"
+                        onClick={handleClearAll}
+                        className="text-xs font-semibold text-red-700 hover:text-red-800 underline underline-offset-2"
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                    <div className="mt-2 inline-flex rounded-full bg-rose-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setTab('all')}
+                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                          tab === 'all' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
+                        }`}
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTab('unread')}
+                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                          tab === 'unread' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
+                        }`}
+                      >
+                        Unread
+                      </button>
+                    </div>
+                  </div>
+
+                  {popoverNotifications.length === 0 ? (
+                    <div className="px-4 py-6 text-sm text-slate-600">No notifications yet.</div>
+                  ) : (
+                    <div className="max-h-80 overflow-y-auto">
+                      {popoverNotifications.map((notification) => (
+                        <SwipeableNotificationRow
+                          key={notification.id}
+                          notification={notification}
+                          onOpen={handleNotificationClick}
+                          onDismiss={handleDismissNotification}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
+      </nav>
+
+      <div
+        className={`fixed inset-0 z-[240] md:hidden transition-opacity duration-300 ${
+          mobileMenuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Mobile navigation"
+      >
+        <button
+          type="button"
+          onClick={closeMobileMenu}
+          aria-label="Close mobile menu"
+          className={`absolute inset-0 bg-slate-900/30 backdrop-blur-[3px] transition-opacity duration-300 ${
+            mobileMenuOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+
+        <aside
+          className={`absolute right-0 top-0 h-full w-[min(82vw,22rem)] border-l border-slate-200 bg-white shadow-2xl transition-transform duration-300 ease-out ${
+            mobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Navigation</p>
+            <button
+              type="button"
+              onClick={closeMobileMenu}
+              aria-label="Close menu"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-700 transition-colors duration-300 hover:bg-red-100"
+            >
+              <FaTimes className="text-xl" />
+            </button>
+          </div>
+
+          <div className="h-[calc(100%-4.5rem)] overflow-y-auto px-4 py-5">
+            <section>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Navigation</p>
+              <nav className="space-y-2">
+                {memberPageLinks.map(({ to, label }) => {
+                  const disabled = isPageDisabled(to);
+                  const active = location.pathname === to;
+
+                  if (disabled) {
+                    return (
+                      <span
+                        key={to}
+                        className="block rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 text-base font-semibold text-slate-400 cursor-not-allowed"
+                      >
+                        {label}
+                      </span>
+                    );
+                  }
+
+                  return (
+                    <Link
+                      key={to}
+                      to={to}
+                      onClick={closeMobileMenu}
+                      className={`block rounded-xl border px-4 py-3 text-base font-semibold transition-all duration-300 ${
+                        active
+                          ? 'border-red-300 bg-red-50 text-red-700'
+                          : 'border-transparent text-slate-700 hover:border-red-100 hover:bg-red-50 hover:text-red-700'
+                      }`}
+                    >
+                      {label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </section>
+
+            {isAdmin && (
+              <section className="mt-6">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Administration</p>
+                <nav className="space-y-2">
+                  {adminPageLinks.map(({ to, label }) => {
+                    const disabled = isPageDisabled(to);
+                    const active = location.pathname === to;
+
+                    if (disabled) {
+                      return (
+                        <span
+                          key={to}
+                          className="block rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 text-base font-semibold text-slate-400 cursor-not-allowed"
+                        >
+                          {label}
+                        </span>
+                      );
+                    }
+
+                    return (
+                      <Link
+                        key={to}
+                        to={to}
+                        onClick={closeMobileMenu}
+                        className={`block rounded-xl border px-4 py-3 text-base font-semibold transition-all duration-300 ${
+                          active
+                            ? 'border-red-300 bg-red-50 text-red-700'
+                            : 'border-transparent text-slate-700 hover:border-red-100 hover:bg-red-50 hover:text-red-700'
+                        }`}
+                      >
+                        {label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </section>
+            )}
+
+            <section className="mt-6 border-t border-slate-200 pt-5">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">User Menu</p>
+              <button
+                    type="button"
+                    onClick={() => handleNavigate('/profile')}
+                    className="w-full rounded-xl border border-transparent bg-white px-4 py-3 text-left text-base font-semibold text-slate-700 transition-all duration-300 hover:border-red-100 hover:bg-red-50 hover:text-red-700"
+                  >
+                    Profile
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavigate('/admin-control')}
+                      className="w-full rounded-xl border border-transparent bg-white px-4 py-3 text-left text-base font-semibold text-slate-700 transition-all duration-300 hover:border-red-100 hover:bg-red-50 hover:text-red-700"
+                    >
+                      Admin Control
+                    </button>
+                  )}
+              <p className="truncate text-xs font-semibold uppercase tracking-wide text-slate-500">Signed in as {currentUserName}</p>
+              {lockdownActive ? (
+                <p className="mt-2 rounded-lg bg-red-100 px-3 py-2 text-xs text-red-700">
+                  Lockdown active. Profile and account controls are disabled.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  
+                  <button
+                    type="button"
+                    onClick={handleLogoutClick}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-red-700 px-4 py-3 text-sm font-semibold text-white transition-colors duration-300 hover:bg-red-800"
+                  >
+                    <FaSignOutAlt className="text-sm" />
+                    Logout
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </aside>
       </div>
-    </nav>
+
+      <ConfirmModal
+        isOpen={logoutModalOpen}
+        onClose={handleLogoutCancel}
+        onConfirm={handleLogoutConfirm}
+        title="Confirm Logout"
+        message="Are you sure you want to log out?"
+        loading={loggingOut}
+        confirmLabel="Confirm"
+        loadingLabel="Confirming..."
+      />
+    </>
   );
 }
-
-
