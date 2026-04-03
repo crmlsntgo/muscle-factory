@@ -1,12 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/ActiveUserContext';
 import { useCalculations } from '../hooks/useCalculations';
-import { getUserClient, getClient } from '../services/firestoreService';
+import { getClient, getGymLogs, getUserClient } from '../services/firestoreService';
 import { formatNumber } from '../utils/formatters';
 import { GOAL_PRESETS } from '../utils/constants';
+import { FaUserPlus } from 'react-icons/fa';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import { HiOutlineFire, HiOutlineLightningBolt, HiOutlineScale, HiOutlineTrendingUp } from 'react-icons/hi';
+import {
+  HiOutlineClipboardList,
+  HiOutlineFire,
+  HiOutlineLightningBolt,
+  HiOutlinePlus,
+  HiOutlineScale,
+  HiOutlineTrendingUp,
+} from 'react-icons/hi';
 
 const COLORS = ['#6366f1', '#22d3ee', '#f59e0b'];
 const DASHBOARD_DEFAULT_INPUTS = {
@@ -18,6 +28,17 @@ const DASHBOARD_DEFAULT_INPUTS = {
   gender: 'male',
   activityLevel: 'moderate',
   goal: 'maintain',
+};
+
+const parseLogDate = (value) => {
+  if (!value || typeof value !== 'string') return null;
+
+  const [year, month, day] = value.split('-').map((part) => Number(part));
+  if (!year || !month || !day) return null;
+
+  const parsed = new Date(year, month - 1, day);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed;
 };
 
 function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
@@ -36,11 +57,18 @@ function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
 }
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const { activeUserId, activeUserData } = useActiveUser();
   const { inputs, results, setAllInputs } = useCalculations({ persist: false, cacheKey: null });
   const [client, setClient] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
+  const welcomeShownRef = useRef(false);
+  const [quickStats, setQuickStats] = useState({
+    loading: false,
+    pendingApprovals: 0,
+    weeklyVisits: 0,
+    weeklyApproved: 0,
+  });
 
   const currentUserId = activeUserId || user?.uid;
   const isClientView = activeUserId && activeUserId !== user?.uid;
@@ -87,8 +115,119 @@ export default function DashboardPage() {
     fetchData();
   }, [currentUserId, isClientView]);
 
+  useEffect(() => {
+    if (!isAdmin) {
+      setQuickStats({
+        loading: false,
+        pendingApprovals: 0,
+        weeklyVisits: 0,
+        weeklyApproved: 0,
+      });
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchQuickStats = async () => {
+      setQuickStats((prev) => ({ ...prev, loading: true }));
+
+      try {
+        const rows = await getGymLogs();
+        const weekStart = new Date();
+        weekStart.setHours(0, 0, 0, 0);
+        const weekdayOffset = (weekStart.getDay() + 6) % 7;
+        weekStart.setDate(weekStart.getDate() - weekdayOffset);
+        const weekEnd = new Date(weekStart);
+        weekEnd.setDate(weekStart.getDate() + 7);
+
+        const weeklyRows = rows.filter((row) => {
+          const parsedDate = parseLogDate(row.date);
+          return parsedDate && parsedDate >= weekStart && parsedDate < weekEnd;
+        });
+
+        if (!cancelled) {
+          setQuickStats({
+            loading: false,
+            pendingApprovals: rows.filter((row) => !row.approved).length,
+            weeklyVisits: weeklyRows.length,
+            weeklyApproved: weeklyRows.filter((row) => !!row.approved).length,
+          });
+        }
+      } catch (err) {
+        console.error('Dashboard quick actions metrics error', err);
+        if (!cancelled) {
+          setQuickStats((prev) => ({ ...prev, loading: false }));
+        }
+      }
+    };
+
+    fetchQuickStats();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.state?.welcomeBack && !welcomeShownRef.current) {
+      welcomeShownRef.current = true;
+      toast.success('Welcome back!');
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state?.welcomeBack]);
+
   const displayName = client?.name || (isClientView ? activeUserData?.name : user?.displayName) || 'Athlete';
   const showClientEmptyState = isClientView && !client;
+  const approvalRate =
+    quickStats.weeklyVisits > 0 ? Math.round((quickStats.weeklyApproved / quickStats.weeklyVisits) * 100) : 0;
+  const performanceTone =
+    approvalRate >= 80 ? 'text-emerald-700' : approvalRate >= 50 ? 'text-amber-700' : 'text-red-700';
+
+  const quickActions = [
+    {
+      label: 'New Gym Log',
+      description: 'Open attendance logging and create a new member entry.',
+      tooltip: 'Create a new gym attendance log.',
+      to: '/gym-logs',
+      icon: HiOutlinePlus,
+      adminOnly: true,
+      badge: null,
+    },
+    {
+      label: 'Review Pending Entries',
+      description:
+        isAdmin && !quickStats.loading
+          ? quickStats.pendingApprovals > 0
+            ? `${quickStats.pendingApprovals} pending approval${quickStats.pendingApprovals === 1 ? '' : 's'} waiting.`
+            : 'Everything is approved right now.'
+          : 'Open gym logs and review pending approvals.',
+      tooltip: 'Review and approve pending gym logs.',
+      to: '/gym-logs',
+      icon: HiOutlineClipboardList,
+      adminOnly: true,
+      badge: isAdmin ? (quickStats.loading ? '...' : `${quickStats.pendingApprovals}`) : null,
+    },
+    {
+      label: 'Add Member',
+      description: 'Create and manage member profiles for coaching.',
+      tooltip: 'Open member management.',
+      to: '/client',
+      icon: FaUserPlus,
+      adminOnly: true,
+      badge: null,
+    },
+    {
+      label: 'Go to Nutrition',
+      description: 'Track meals, calories, and macro totals quickly.',
+      tooltip: 'Open nutrition tracking.',
+      to: '/nutrition',
+      icon: HiOutlineFire,
+      adminOnly: false,
+      badge: null,
+    },
+  ];
 
   const macroData = [
     { name: 'Protein', value: results.macros.protein, unit: 'g' },
@@ -119,6 +258,88 @@ export default function DashboardPage() {
           </p>
         )}
       </div>
+
+      <section className="bg-white rounded-2xl p-5 md:p-6 ring-1 ring-red-100">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Quick Actions</p>
+            <h2 className="mt-1 text-lg font-semibold text-slate-900">Jump into your most common tasks</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Reduce clicks by jumping straight into logging, approvals, member onboarding, and nutrition tracking.
+            </p>
+          </div>
+
+          <div className="min-w-[220px] rounded-xl border border-red-200 bg-rose-50 px-4 py-3">
+            <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Weekly Performance</p>
+            {isAdmin ? (
+              quickStats.loading ? (
+                <p className="mt-2 text-sm text-slate-600">Syncing latest gym log totals...</p>
+              ) : (
+                <>
+                  <p className={`mt-2 text-2xl font-black ${performanceTone}`}>{quickStats.weeklyVisits}</p>
+                  <p className="text-xs text-slate-600">total gym visits this week</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {quickStats.weeklyApproved} approved · {approvalRate}% approval rate
+                  </p>
+                </>
+              )
+            ) : (
+              <>
+                <p className="mt-2 text-2xl font-black text-red-700">{formatNumber(results.calories)}</p>
+                <p className="text-xs text-slate-600">daily calorie target</p>
+                <p className="mt-1 text-xs text-slate-600">Coach performance metrics are visible on admin accounts.</p>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {quickActions.map((action) => {
+            const disabled = action.adminOnly && !isAdmin;
+            const ActionIcon = action.icon;
+
+            const content = (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-100 text-red-700">
+                    <ActionIcon className="text-lg" />
+                  </span>
+                  {action.badge !== null && (
+                    <span className="inline-flex min-w-[2.25rem] items-center justify-center rounded-full bg-red-700 px-2 py-0.5 text-xs font-semibold text-white">
+                      {action.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-3 text-sm font-semibold text-slate-900">{action.label}</p>
+                <p className="mt-1 text-xs text-slate-600">{disabled ? 'Admin access required.' : action.description}</p>
+              </>
+            );
+
+            if (disabled) {
+              return (
+                <div
+                  key={action.label}
+                  className="rounded-xl border border-red-100 bg-white px-4 py-3 opacity-60"
+                  title="Admin access required"
+                >
+                  {content}
+                </div>
+              );
+            }
+
+            return (
+              <Link
+                key={action.label}
+                to={action.to}
+                title={action.tooltip}
+                className="rounded-xl border border-red-100 bg-white px-4 py-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-red-300 hover:shadow-sm"
+              >
+                {content}
+              </Link>
+            );
+          })}
+        </div>
+      </section>
 
       {showClientEmptyState && (
         <div className="bg-white rounded-2xl p-8 ring-1 ring-red-100 text-center">

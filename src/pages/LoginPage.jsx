@@ -23,8 +23,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await loginUser(email, password);
-      toast.success('Welcome back!');
-      navigate('/dashboard');
+      navigate('/dashboard', { state: { welcomeBack: true } });
     } catch (err) {
       toast.error(err.message?.replace('Firebase: ', '') || 'Login failed');
     } finally {

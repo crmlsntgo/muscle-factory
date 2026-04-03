@@ -406,12 +406,12 @@ export default function FoodLogPage() {
       </div>
 
       {/* Food Database */}
-      <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-        <div className="flex items-center justify-between mb-4">
+      <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100 overflow-hidden">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg font-semibold">Add Food</h2>
           <button
             onClick={handleCreateClick}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-semibold transition-colors"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-800 sm:w-auto"
           >
             <HiOutlinePlus size={18} />
             Create Custom Food
@@ -451,16 +451,16 @@ export default function FoodLogPage() {
         </div>
 
         {/* Food List */}
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="grid gap-3 md:grid-cols-2">
           {filteredFoods.map((food) => (
             <div
               key={food.id}
-              className="bg-rose-50 rounded-lg p-4 hover:bg-rose-100 transition-colors group"
+              className="group rounded-lg bg-rose-50 p-4 transition-colors hover:bg-rose-100 min-w-0 overflow-hidden"
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <h3 className="font-semibold truncate">{food.name}</h3>
+                  <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
+                    <h3 className="min-w-0 flex-1 break-words font-semibold">{food.name}</h3>
                     {food.isCustom && (
                       <span className="px-2 py-0.5 rounded text-xs bg-red-700/20 text-red-600 whitespace-nowrap">
                         {resolveCategoryLabel(food.category)}
@@ -468,14 +468,14 @@ export default function FoodLogPage() {
                     )}
                   </div>
                   <p className="text-xs text-slate-600 mb-2">{food.serving}</p>
-                  <div className="flex gap-4 text-sm flex-wrap">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
                     <span className="text-red-700">{food.calories} kcal</span>
                     <span className="text-red-600">P: {food.protein}g</span>
                     <span className="text-rose-600">C: {food.carbs}g</span>
                     <span className="text-red-600">F: {food.fats}g</span>
                   </div>
                 </div>
-                <div className="flex gap-2 flex-shrink-0">
+                <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto sm:flex-nowrap sm:flex-shrink-0">
                   <button
                     onClick={() => handleAddClick(food)}
                     className="p-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 transition-colors"
