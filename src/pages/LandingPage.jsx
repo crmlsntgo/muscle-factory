@@ -849,12 +849,12 @@ export default function LandingPage() {
 
             <div className="space-y-4">
               <div
-                className="overflow-hidden"
+                className="overflow-hidden select-none"
                 onPointerDown={handleTestimonialPointerDown}
                 onPointerMove={handleTestimonialPointerMove}
                 onPointerUp={handleTestimonialPointerEnd}
                 onPointerCancel={handleTestimonialPointerEnd}
-                style={{ touchAction: 'pan-y' }}
+                style={{ touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none', MozUserSelect: 'none' }}
               >
                 <div
                   className={`flex ${draggingTestimonials ? '' : 'transition-transform duration-500 ease-out'}`}

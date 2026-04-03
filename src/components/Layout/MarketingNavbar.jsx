@@ -94,6 +94,13 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
 
   const closeMobileMenu = () => setMobileMenuOpen(false);
 
+  const handleLogoClick = (event) => {
+    if (location.pathname === '/') {
+      event.preventDefault();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   return (
     <>
       <header
@@ -103,7 +110,7 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 overflow-visible">
           <div className="flex h-20 items-center justify-between gap-3 md:grid md:h-24 md:grid-cols-[1fr_auto_1fr] md:gap-4">
-            <Link to="/" className="inline-flex items-center">
+            <Link to="/" onClick={handleLogoClick} className="inline-flex items-center">
               <img
                 src={landingLogo}
                 alt="Mutant Factory"
