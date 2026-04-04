@@ -48,40 +48,6 @@ const parseLogDate = (value) => {
   return parsed;
 };
 
-const toDateKey = (value) => {
-  const date = new Date(value);
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const buildHeatmapSeed = (days = 14) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  return Array.from({ length: days }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (days - 1 - index));
-
-    return {
-      key: toDateKey(date),
-      shortLabel: date.toLocaleDateString('en-US', { weekday: 'short' }),
-      fullLabel: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      count: 0,
-    };
-  });
-};
-
-const resolveHeatTone = (count, maxCount) => {
-  if (count <= 0) return 'bg-rose-50 text-slate-400 border border-red-100';
-
-  const ratio = count / maxCount;
-  if (ratio < 0.34) return 'bg-red-200 text-red-900';
-  if (ratio < 0.67) return 'bg-red-400 text-white';
-  return 'bg-red-700 text-white';
-};
-
 function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
   const ring = { indigo: 'ring-red-200', cyan: 'ring-rose-200', amber: 'ring-red-200', emerald: 'ring-red-200' };
   const text = { indigo: 'text-red-700', cyan: 'text-rose-600', amber: 'text-red-600', emerald: 'text-red-600' };
@@ -117,7 +83,6 @@ export default function DashboardPage() {
     pendingNutritionApprovals: 0,
     overdueClients: [],
     trackedClients: 0,
-    heatmapDays: buildHeatmapSeed(OBSERVABILITY_SETTINGS.heatmapDays),
   });
 
   const currentUserId = activeUserId || user?.uid;
@@ -180,7 +145,6 @@ export default function DashboardPage() {
         pendingNutritionApprovals: 0,
         overdueClients: [],
         trackedClients: 0,
-        heatmapDays: buildHeatmapSeed(OBSERVABILITY_SETTINGS.heatmapDays),
       });
       return;
     }
@@ -193,7 +157,6 @@ export default function DashboardPage() {
       try {
         const [rows, clients] = await Promise.all([getGymLogs(), getClients(user.uid)]);
         const {
-          heatmapDays,
           noShowWindowDays,
           adherenceWindowDays,
           overdueLogWindowDays,
@@ -220,21 +183,13 @@ export default function DashboardPage() {
           (row) => row.parsedDate >= previousWeekStart && row.parsedDate < weekStart
         );
 
-        const heatmapCountByDay = gymRowsWithDate.reduce((acc, row) => {
-          const dateKey = toDateKey(row.parsedDate);
-          acc[dateKey] = (acc[dateKey] || 0) + 1;
-          return acc;
-        }, {});
-
-        const heatmapRows = buildHeatmapSeed(heatmapDays).map((day) => ({
-          ...day,
-          count: heatmapCountByDay[day.key] || 0,
-        }));
-
-        const trailingWeek = heatmapRows.slice(-7);
+        const trailingWeekStart = new Date();
+        trailingWeekStart.setHours(0, 0, 0, 0);
+        trailingWeekStart.setDate(trailingWeekStart.getDate() - 6);
+        const trailingWeekRows = gymRowsWithDate.filter((row) => row.parsedDate >= trailingWeekStart);
         const avgCheckIns7 =
-          trailingWeek.length > 0
-            ? Number((trailingWeek.reduce((sum, day) => sum + day.count, 0) / trailingWeek.length).toFixed(1))
+          trailingWeekRows.length > 0
+            ? Number((trailingWeekRows.length / 7).toFixed(1))
             : 0;
 
         const noShowWindowStart = new Date();
@@ -314,17 +269,12 @@ export default function DashboardPage() {
             pendingNutritionApprovals,
             overdueClients,
             trackedClients: clients.length,
-            heatmapDays: heatmapRows,
           });
         }
       } catch (err) {
         console.error('Dashboard quick actions metrics error', err);
         if (!cancelled) {
-          setQuickStats((prev) => ({
-            ...prev,
-            loading: false,
-            heatmapDays: buildHeatmapSeed(OBSERVABILITY_SETTINGS.heatmapDays),
-          }));
+          setQuickStats((prev) => ({ ...prev, loading: false }));
         }
       }
     };
@@ -352,7 +302,6 @@ export default function DashboardPage() {
     quickStats.weeklyVisits > 0 ? Math.round((quickStats.weeklyApproved / quickStats.weeklyVisits) * 100) : 0;
   const performanceTone =
     approvalRate >= 80 ? 'text-emerald-700' : approvalRate >= 50 ? 'text-amber-700' : 'text-red-700';
-  const maxHeatCount = Math.max(1, ...quickStats.heatmapDays.map((day) => day.count));
   const trendTone =
     quickStats.weekTrend === 'up'
       ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
@@ -461,43 +410,27 @@ export default function DashboardPage() {
             <p className="mt-4 text-sm text-slate-600">Syncing gym and nutrition metrics...</p>
           ) : (
             <>
-              <div className="mt-5 grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-                <div className="rounded-xl border border-red-100 bg-rose-50/60 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900">Daily Gym Visits Heatmap</p>
-                      <p className="text-xs text-slate-600">Last 14 days attendance intensity</p>
-                    </div>
-                    <p className="text-xs font-semibold text-slate-600">{trendLabel}</p>
+              <div className="mt-5 rounded-xl border border-red-100 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">Quick Win KPIs</p>
+                    <p className="text-xs text-slate-600">Operational indicators from recent gym and nutrition activity.</p>
                   </div>
-
-                  <div className="mt-4 grid grid-cols-7 gap-2">
-                    {quickStats.heatmapDays.map((day) => (
-                      <div key={day.key} className="text-center" title={`${day.fullLabel}: ${day.count} visit${day.count === 1 ? '' : 's'}`}>
-                        <div className={`h-9 rounded-md text-xs font-semibold flex items-center justify-center ${resolveHeatTone(day.count, maxHeatCount)}`}>
-                          {day.count}
-                        </div>
-                        <p className="mt-1 text-[11px] text-slate-500">{day.shortLabel}</p>
-                      </div>
-                    ))}
-                  </div>
+                  <p className="text-xs font-semibold text-slate-600">{trendLabel}</p>
                 </div>
 
-                <div className="rounded-xl border border-red-100 bg-white p-4">
-                  <p className="text-sm font-semibold text-slate-900">Quick Win KPIs</p>
-                  <div className="mt-3 grid gap-3">
-                    <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Average check-ins recorded per day across the last 7 days.">
-                      <p className="text-[11px] uppercase tracking-wide text-slate-600">7-day avg check-ins</p>
-                      <p className="mt-1 text-lg font-bold text-red-700">{quickStats.avgCheckIns7}</p>
-                    </div>
-                    <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Entries with missing time-out in the last 14 days.">
-                      <p className="text-[11px] uppercase tracking-wide text-slate-600">No-show risk rate</p>
-                      <p className="mt-1 text-lg font-bold text-red-700">{quickStats.noShowRiskRate}%</p>
-                    </div>
-                    <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Clients with nutrition logs submitted in the last 48 hours.">
-                      <p className="text-[11px] uppercase tracking-wide text-slate-600">Goal adherence</p>
-                      <p className="mt-1 text-lg font-bold text-red-700">{quickStats.goalAdherenceRate}%</p>
-                    </div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Average check-ins recorded per day across the last 7 days.">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-600">7-day avg check-ins</p>
+                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.avgCheckIns7}</p>
+                  </div>
+                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Entries with missing time-out in the last 14 days.">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-600">No-show risk rate</p>
+                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.noShowRiskRate}%</p>
+                  </div>
+                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Clients with nutrition logs submitted in the last 48 hours.">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-600">Goal adherence</p>
+                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.goalAdherenceRate}%</p>
                   </div>
                 </div>
               </div>
