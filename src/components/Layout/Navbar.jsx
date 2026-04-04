@@ -183,6 +183,7 @@ export default function Navbar() {
   }, [isAdmin]);
 
   const isPageDisabled = (to) => lockdownActive && to !== '/gym-logs';
+  const notificationsDisabled = lockdownActive;
 
   useEffect(() => {
     if (!hiddenStorageKey) {
@@ -230,7 +231,7 @@ export default function Navbar() {
   );
 
   const loadNotifications = async () => {
-    if (!user) {
+    if (!user || notificationsDisabled) {
       setNotifications([]);
       return;
     }
@@ -327,7 +328,7 @@ export default function Navbar() {
     let disposed = false;
 
     const initialize = async () => {
-      if (!user) {
+      if (!user || notificationsDisabled) {
         setNotifications([]);
         return;
       }
@@ -341,7 +342,7 @@ export default function Navbar() {
     initialize();
 
     const interval = setInterval(() => {
-      if (!disposed && user) {
+      if (!disposed && user && !notificationsDisabled) {
         loadNotifications();
       }
     }, 60000);
@@ -350,7 +351,7 @@ export default function Navbar() {
       disposed = true;
       clearInterval(interval);
     };
-  }, [user?.uid, user?.email, isAdmin]);
+  }, [user?.uid, user?.email, isAdmin, notificationsDisabled]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -421,6 +422,7 @@ export default function Navbar() {
   }, [mobileMenuOpen]);
 
   const handleNotificationClick = async (notification) => {
+    if (notificationsDisabled) return;
     if (!notification.id || notification.read) return;
 
     setNotifications((prev) =>
@@ -436,6 +438,7 @@ export default function Navbar() {
   };
 
   const handleDismissNotification = async (notification) => {
+    if (notificationsDisabled) return;
     const nextHidden = [...new Set([...hiddenIds, notification.id])];
     persistHiddenIds(nextHidden);
 
@@ -453,6 +456,7 @@ export default function Navbar() {
   };
 
   const handleClearAll = async () => {
+    if (notificationsDisabled) return;
     if (!popoverNotifications.length) return;
 
     const idsToHide = popoverNotifications.map((notification) => notification.id);
@@ -524,10 +528,10 @@ export default function Navbar() {
                     setPopoverOpen((prev) => !prev);
                   }}
                   className="relative inline-flex items-center justify-center h-10 w-10 rounded-full bg-rose-50 hover:bg-rose-100 text-slate-700 transition-colors"
-                  aria-label="Open notifications"
+                  aria-label={notificationsDisabled ? 'Notifications disabled during lockdown' : 'Open notifications'}
                 >
                   <HiOutlineBell size={22} />
-                  {unreadCount > 0 && (
+                  {!notificationsDisabled && unreadCount > 0 && (
                     <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-white" />
                   )}
                 </button>
@@ -551,53 +555,61 @@ export default function Navbar() {
                   ref={popoverRef}
                   className="absolute right-0 top-14 z-[220] w-[min(20rem,calc(100vw-1rem))] rounded-xl border border-red-200 bg-white shadow-2xl overflow-hidden"
                 >
-                  <div className="px-4 py-3 border-b border-red-100 bg-rose-50">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold text-slate-900">Notifications</p>
-                      <button
-                        type="button"
-                        onClick={handleClearAll}
-                        className="text-xs font-semibold text-red-700 hover:text-red-800 underline underline-offset-2"
-                      >
-                        Clear all
-                      </button>
+                  {notificationsDisabled ? (
+                    <div className="px-4 py-6 text-sm text-slate-700">
+                      Lockdown active. Notification is disabled.
                     </div>
-                    <div className="mt-2 inline-flex rounded-full bg-rose-100 p-1">
-                      <button
-                        type="button"
-                        onClick={() => setTab('all')}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                          tab === 'all' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
-                        }`}
-                      >
-                        All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTab('unread')}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                          tab === 'unread' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
-                        }`}
-                      >
-                        Unread
-                      </button>
-                    </div>
-                  </div>
-
-                  {popoverNotifications.length === 0 ? (
-                    <div className="px-4 py-6 text-sm text-slate-600">No notifications yet.</div>
                   ) : (
-                    <div className="max-h-80 overflow-y-auto">
-                      {popoverNotifications.map((notification) => (
-                        <SwipeableNotificationRow
-                          key={notification.id}
-                          notification={notification}
-                          onOpen={handleNotificationClick}
-                          onDismiss={handleDismissNotification}
-                          isDark={isDark}
-                        />
-                      ))}
-                    </div>
+                    <>
+                      <div className="px-4 py-3 border-b border-red-100 bg-rose-50">
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-sm font-semibold text-slate-900">Notifications</p>
+                          <button
+                            type="button"
+                            onClick={handleClearAll}
+                            className="text-xs font-semibold text-red-700 hover:text-red-800 underline underline-offset-2"
+                          >
+                            Clear all
+                          </button>
+                        </div>
+                        <div className="mt-2 inline-flex rounded-full bg-rose-100 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setTab('all')}
+                            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                              tab === 'all' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
+                            }`}
+                          >
+                            All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTab('unread')}
+                            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                              tab === 'unread' ? 'bg-white text-red-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'
+                            }`}
+                          >
+                            Unread
+                          </button>
+                        </div>
+                      </div>
+
+                      {popoverNotifications.length === 0 ? (
+                        <div className="px-4 py-6 text-sm text-slate-600">No notifications yet.</div>
+                      ) : (
+                        <div className="max-h-80 overflow-y-auto">
+                          {popoverNotifications.map((notification) => (
+                            <SwipeableNotificationRow
+                              key={notification.id}
+                              notification={notification}
+                              onOpen={handleNotificationClick}
+                              onDismiss={handleDismissNotification}
+                              isDark={isDark}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
