@@ -7,8 +7,48 @@ import toast from 'react-hot-toast';
 import { FaDumbbell } from 'react-icons/fa';
 import { HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi';
 
+const RAW_IDENTIFIER_EMAIL_MAP = import.meta.env.VITE_LOGIN_IDENTIFIER_EMAIL_MAP || '{}';
+
+const parseIdentifierEmailMap = () => {
+  try {
+    const parsed = JSON.parse(RAW_IDENTIFIER_EMAIL_MAP);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const normalizedMap = {};
+    Object.entries(parsed).forEach(([identifier, email]) => {
+      const normalizedIdentifier = String(identifier || '').trim().toLowerCase();
+      const normalizedEmail = String(email || '').trim();
+      if (!normalizedIdentifier) return;
+      if (!validateEmail(normalizedEmail)) return;
+      normalizedMap[normalizedIdentifier] = normalizedEmail;
+    });
+
+    return normalizedMap;
+  } catch {
+    return {};
+  }
+};
+
+const LOGIN_IDENTIFIER_EMAIL_MAP = parseIdentifierEmailMap();
+
+const normalizeLoginIdentifier = (value = '') => value.trim();
+
+const resolveLoginEmail = (identifier) => {
+  const normalized = normalizeLoginIdentifier(identifier);
+  const aliasKey = normalized.toLowerCase();
+  return LOGIN_IDENTIFIER_EMAIL_MAP[aliasKey] ?? normalized;
+};
+
+const isValidLoginIdentifier = (identifier) => {
+  const normalized = normalizeLoginIdentifier(identifier);
+  const aliasKey = normalized.toLowerCase();
+  if (!normalized) return false;
+  if (Object.prototype.hasOwnProperty.call(LOGIN_IDENTIFIER_EMAIL_MAP, aliasKey)) return true;
+  return validateEmail(normalized);
+};
+
 export default function LoginPage() {
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -17,12 +57,14 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateEmail(email)) return toast.error('Enter a valid email');
+    if (!isValidLoginIdentifier(identifier)) return toast.error('Enter a valid email address');
     if (password.length < 6) return toast.error('Password must be at least 6 characters');
+
+    const loginEmail = resolveLoginEmail(identifier);
 
     setLoading(true);
     try {
-      await loginUser(email, password);
+      await loginUser(loginEmail, password);
       navigate('/dashboard', { state: { welcomeBack: true } });
     } catch (err) {
       toast.error(err.message?.replace('Firebase: ', '') || 'Login failed');
@@ -32,14 +74,14 @@ export default function LoginPage() {
   };
 
   const handleForgotPassword = async () => {
-    const normalizedEmail = email.trim();
-    if (!validateEmail(normalizedEmail)) {
+    const resetEmail = resolveLoginEmail(identifier);
+    if (!validateEmail(resetEmail)) {
       return toast.error('Enter a valid email first to reset your password');
     }
 
     setResetting(true);
     try {
-      await sendPasswordReset(normalizedEmail);
+      await sendPasswordReset(resetEmail);
       toast.success('Password reset email sent');
     } catch (err) {
       toast.error(err.message?.replace('Firebase: ', '') || 'Failed to send reset email');
@@ -66,9 +108,10 @@ export default function LoginPage() {
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
               <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                type="text"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                autoComplete="username"
                 className="w-full px-4 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
                 placeholder="Email Address"
                 required
