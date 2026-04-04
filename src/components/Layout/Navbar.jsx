@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useActiveUser } from '../../context/ActiveUserContext';
 import { useLockdown } from '../../context/LockdownContext';
+import { useTheme } from '../../context/ThemeContext';
 import { logoutUser } from '../../services/authService';
 import ConfirmModal from '../Common/ConfirmModal';
 import {
@@ -34,20 +35,7 @@ const ADMIN_PAGE_LINKS = [
   { to: '/gym-logs', label: 'Gym Logs' },
 ];
 
-const MEMBER_SYSTEM_ALERTS = [
-  {
-    key: 'promo-april-2026',
-    type: 'promotion',
-    title: 'New Promotion Available',
-    message: 'April promo is now live. Ask the front desk for current membership bundles.',
-  },
-  {
-    key: 'news-equipment-2026',
-    type: 'gym-news',
-    title: 'Gym News Update',
-    message: 'New training equipment and class schedules are now available this week.',
-  },
-];
+
 
 const getDaysUntil = (dateString) => {
   if (!dateString) return null;
@@ -76,7 +64,7 @@ const formatNotificationTime = (value) => {
   });
 };
 
-function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
+function SwipeableNotificationRow({ notification, onOpen, onDismiss, isDark }) {
   const [offsetX, setOffsetX] = useState(0);
   const [dragging, setDragging] = useState(false);
   const startXRef = useRef(0);
@@ -135,16 +123,26 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
           transition: dragging ? 'none' : 'transform 180ms ease',
           touchAction: 'pan-y',
         }}
-        className={`w-full text-left px-4 py-3 hover:bg-rose-50 transition-colors ${
-          notification.read ? 'bg-white' : 'bg-red-50/40'
+        className={`w-full text-left px-4 py-3 transition-colors ${
+          isDark ? 'hover:bg-slate-800' : 'hover:bg-rose-50'
+        } ${
+          notification.read
+            ? isDark
+              ? 'bg-slate-900'
+              : 'bg-white'
+            : isDark
+              ? 'bg-slate-800/70'
+              : 'bg-red-50/40'
         }`}
       >
         <div className="flex items-start justify-between gap-2">
-          <p className="text-sm font-semibold text-slate-900 leading-5">{notification.title || 'Notification'}</p>
+          <p className={`text-sm font-semibold leading-5 ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+            {notification.title || 'Notification'}
+          </p>
           {!notification.read && <span className="mt-1 h-2 w-2 rounded-full bg-red-600" />}
         </div>
-        <p className="text-xs text-slate-700 mt-1 leading-5">{notification.message}</p>
-        <p className="text-[11px] text-slate-500 mt-1">{formatNotificationTime(notification.createdAt)}</p>
+        <p className={`text-xs mt-1 leading-5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>{notification.message}</p>
+        <p className={`text-[11px] mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{formatNotificationTime(notification.createdAt)}</p>
       </button>
     </div>
   );
@@ -152,6 +150,7 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
 
 export default function Navbar() {
   const { user, isAdmin } = useAuth();
+  const { isDark } = useTheme();
   const { activeUserData, clearActiveUser } = useActiveUser();
   const { lockdownActive } = useLockdown();
   const location = useLocation();
@@ -595,6 +594,7 @@ export default function Navbar() {
                           notification={notification}
                           onOpen={handleNotificationClick}
                           onDismiss={handleDismissNotification}
+                          isDark={isDark}
                         />
                       ))}
                     </div>

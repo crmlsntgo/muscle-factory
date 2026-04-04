@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ActiveUserProvider } from './context/ActiveUserContext';
 import { LockdownProvider, useLockdown } from './context/LockdownContext';
 import { useAuth } from './context/AuthContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { Toaster } from 'react-hot-toast';
 
 import AppLayout from './components/Layout/AppLayout';
@@ -28,11 +29,14 @@ import { LOCKDOWN_UNLOCK_PATH } from './utils/lockdownConfig';
 
 function AppToaster() {
   const location = useLocation();
+  const { theme } = useTheme();
   const isMarketingRoute =
     location.pathname === '/' ||
     location.pathname === '/login' ||
     location.pathname === '/register' ||
     location.pathname === '/legal/terms-and-privacy';
+
+  const isDark = theme === 'dark';
 
   return (
     <Toaster
@@ -43,7 +47,9 @@ function AppToaster() {
         zIndex: 110,
       }}
       toastOptions={{
-        style: { background: '#ffffff', color: '#7f1d1d', border: '1px solid #fecdd3' },
+        style: isDark
+          ? { background: '#111827', color: '#f8fafc', border: '1px solid #334155' }
+          : { background: '#ffffff', color: '#7f1d1d', border: '1px solid #fecdd3' },
       }}
     />
   );
@@ -69,84 +75,86 @@ export default function App() {
     <AuthProvider>
       <ActiveUserProvider>
         <LockdownProvider>
-          <BrowserRouter>
-            <AppToaster />
-            <LockdownGuard />
-            <Routes>
-            {/* Public */}
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route path="/legal/terms-and-privacy" element={<LegalTermsPage />} />
+          <ThemeProvider>
+            <BrowserRouter>
+              <AppToaster />
+              <LockdownGuard />
+              <Routes>
+              {/* Public */}
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/legal/terms-and-privacy" element={<LegalTermsPage />} />
 
-            {/* Protected */}
-            <Route
-              element={
-                <ProtectedRoute>
-                  <AppLayout />
-                </ProtectedRoute>
-              }
-            >
-              <Route path="/dashboard" element={<DashboardPage />} />
-              <Route path="/calculator" element={<CalculatorPage />} />
-              <Route path="/progress" element={<ProgressPage />} />
-              <Route path="/nutrition" element={<NutritionPage />} />
-              <Route path="/food-log" element={<FoodLogPage />} />
+              {/* Protected */}
               <Route
-                path="/client"
                 element={
-                  <ProtectedRoute requireAdmin>
-                    <ClientPage />
+                  <ProtectedRoute>
+                    <AppLayout />
                   </ProtectedRoute>
                 }
-              />
-              <Route
-                path="/memberships"
-                element={
-                  <ProtectedRoute requireAdmin>
-                    <MembershipPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/admin-users"
-                element={
-                  <ProtectedRoute requireAdmin>
-                    <AdminUsersPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/gym-logs"
-                element={
-                  <ProtectedRoute requireAdmin>
-                    <GymLogsPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/admin-control"
-                element={
-                  <ProtectedRoute requireAdmin>
-                    <AdminControlPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path={LOCKDOWN_UNLOCK_PATH}
-                element={
-                  <ProtectedRoute requireAdmin>
-                    <LockdownUnlockPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/profile" element={<ProfilePage />} />
-            </Route>
+              >
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/calculator" element={<CalculatorPage />} />
+                <Route path="/progress" element={<ProgressPage />} />
+                <Route path="/nutrition" element={<NutritionPage />} />
+                <Route path="/food-log" element={<FoodLogPage />} />
+                <Route
+                  path="/client"
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <ClientPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/memberships"
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <MembershipPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin-users"
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <AdminUsersPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/gym-logs"
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <GymLogsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/admin-control"
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <AdminControlPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path={LOCKDOWN_UNLOCK_PATH}
+                  element={
+                    <ProtectedRoute requireAdmin>
+                      <LockdownUnlockPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/profile" element={<ProfilePage />} />
+              </Route>
 
-            {/* Catch-all */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </BrowserRouter>
+              {/* Catch-all */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </BrowserRouter>
+          </ThemeProvider>
         </LockdownProvider>
       </ActiveUserProvider>
     </AuthProvider>

@@ -127,8 +127,8 @@ export default function ProfilePage() {
 
       {activeUserData && (
         <div className="rounded-xl border border-red-200 bg-red-100 px-4 py-3 flex flex-wrap items-center gap-3">
-          <p className="text-sm text-red-700">
-            You are currently viewing client data for <span className="font-semibold">{activeUserData.name}</span>. These profile settings apply to your main account.
+          <p className="text-sm text-white">
+            You are currently viewing client data for <span className="font-semibold text-red-700">{activeUserData.name}</span>. These profile settings apply to your main account.
           </p>
           <button
             onClick={() => switchToMainAccount(user.uid)}

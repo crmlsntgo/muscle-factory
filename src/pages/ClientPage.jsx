@@ -189,14 +189,14 @@ export default function ClientPage() {
         await updateClient(editingClient.id, clientData);
         toast.success('Client updated!');
       } else {
-        await createClient(user.uid, clientData);
-        toast.success('Client added!');
+        const createdClient = await createClient(user.uid, clientData);
+        toast.success(createdClient?.linkedExistingUser ? 'Client linked to existing account!' : 'Client added!');
       }
 
       handleCloseModal();
       await fetchData();
     } catch (err) {
-      toast.error('Failed to save');
+      toast.error(err?.message || 'Failed to save');
       console.error(err);
     } finally {
       setSaving(false);

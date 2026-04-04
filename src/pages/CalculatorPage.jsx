@@ -388,24 +388,24 @@ export default function CalculatorPage() {
             {saving ? 'Saving…' : 'Save Calculation'}
           </button>
 
-          <div className="rounded-xl bg-red-100/70 ring-1 ring-red-200 p-4 space-y-3">
+          <div className="rounded-xl bg-rose-50 ring-1 ring-red-100 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-red-800">Session Snapshot</h3>
+              <h3 className="text-sm font-semibold text-red-700">Session Snapshot</h3>
               <span className="text-xs text-slate-600">Live status</span>
             </div>
 
             <div className="grid sm:grid-cols-3 gap-2">
-              <div className="rounded-lg bg-white/80 p-2.5">
+              <div className="rounded-lg bg-white p-3 ring-1 ring-red-100">
                 <p className="text-[11px] text-slate-500">Current BMI</p>
-                <p className="text-sm font-bold text-red-700">{bmi ? bmi.toFixed(1) : '—'}</p>
+                <p className="text-sm font-bold text-slate-900">{bmi ? bmi.toFixed(1) : '—'}</p>
               </div>
-              <div className="rounded-lg bg-white/80 p-2.5">
+              <div className="rounded-lg bg-white p-3 ring-1 ring-red-100">
                 <p className="text-[11px] text-slate-500">BMI Status</p>
-                <p className="text-sm font-bold text-red-700">{bmiStatus}</p>
+                <p className="text-sm font-bold text-slate-900">{bmiStatus}</p>
               </div>
-              <div className="rounded-lg bg-white/80 p-2.5">
+              <div className="rounded-lg bg-white p-3 ring-1 ring-red-100">
                 <p className="text-[11px] text-slate-500">Goal Pace</p>
-                <p className="text-sm font-bold text-red-700">
+                <p className="text-sm font-bold text-slate-900">
                   {idealPlan?.weeklyRateKg > 0 ? `${idealPlan.weeklyRateKg.toFixed(2)} kg/wk` : 'Steady'}
                 </p>
               </div>
@@ -471,8 +471,8 @@ export default function CalculatorPage() {
                   </div>
                 </div>
 
-                <div className="mt-4 rounded-xl bg-red-100/70 ring-1 ring-red-200 p-4 space-y-1">
-                  <p className="text-sm font-semibold text-red-800">{GOAL_PRESETS[inputs.goal]?.label ?? 'Selected Goal'}</p>
+                <div className="mt-4 rounded-xl bg-rose-50 ring-1 ring-red-100 p-4 space-y-1">
+                  <p className="text-sm font-semibold text-red-700">{GOAL_PRESETS[inputs.goal]?.label ?? 'Selected Goal'}</p>
                   <p className="text-xs text-slate-700">
                     Calorie strategy: {idealPlan.dailyCalorieAdjust >= 0 ? '+' : ''}{idealPlan.dailyCalorieAdjust} kcal/day
                     {idealPlan.weeklyRateKg > 0 ? ` | Estimated pace: ${idealPlan.weeklyRateKg.toFixed(2)} kg/week` : ''}
@@ -481,7 +481,7 @@ export default function CalculatorPage() {
                 </div>
               </>
             ) : (
-              <div className="rounded-xl bg-red-100/70 ring-1 ring-red-200 p-4">
+              <div className="rounded-xl bg-rose-50 ring-1 ring-red-100 p-4">
                 <p className="text-sm text-slate-700">{idealTimelineText}</p>
               </div>
             )}

@@ -7,6 +7,29 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 
+const THEME_STORAGE_KEY = 'mf_theme_mode';
+
+const resetThemeOnSignOut = () => {
+  if (typeof window === 'undefined') return;
+
+  const root = document.documentElement;
+  const appRoot = document.getElementById('root');
+
+  localStorage.removeItem(THEME_STORAGE_KEY);
+  root.classList.remove('theme-dark');
+  root.classList.add('theme-light');
+  document.body.classList.remove('theme-dark');
+  document.body.classList.add('theme-light');
+
+  if (appRoot) {
+    appRoot.classList.remove('theme-dark');
+    appRoot.classList.add('theme-light');
+  }
+
+  root.setAttribute('data-theme', 'light');
+  root.style.colorScheme = 'light';
+};
+
 export const registerUser = async (email, password, displayName) => {
   const userCredential = await createUserWithEmailAndPassword(auth, email, password);
   await updateProfile(userCredential.user, { displayName });
@@ -20,6 +43,7 @@ export const loginUser = async (email, password) => {
 
 export const logoutUser = async () => {
   await signOut(auth);
+  resetThemeOnSignOut();
 };
 
 export const sendPasswordReset = async (email) => {

@@ -23,6 +23,33 @@ const normalizeEmail = (email) => {
   return trimmed || null;
 };
 
+const toEmailCandidates = (email) => {
+  if (typeof email !== 'string') return [];
+
+  const trimmed = email.trim();
+  if (!trimmed) return [];
+
+  const normalized = normalizeEmail(trimmed);
+  if (!normalized || normalized === trimmed) return [trimmed];
+  return [trimmed, normalized];
+};
+
+const findUserAccountByEmail = async (email) => {
+  const candidates = toEmailCandidates(email);
+  if (!candidates.length) return null;
+
+  for (const candidate of candidates) {
+    const q = query(collection(db, 'users'), where('email', '==', candidate), limit(1));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const row = snap.docs[0];
+      return { id: row.id, ...row.data() };
+    }
+  }
+
+  return null;
+};
+
 const NOTIFICATION_FALLBACK_KEY = 'fit_notifications_fallback';
 
 const readFallbackNotifications = () => {
@@ -116,24 +143,31 @@ const doesEmailExistInCollection = async (collectionName, email) => {
 };
 
 export const doesAccountEmailExist = async (email) => {
-  const normalizedEmail = normalizeEmail(email);
-  if (!normalizedEmail) return false;
+  const candidates = toEmailCandidates(email);
+  if (!candidates.length) return false;
+
+  const tryCandidates = async (collectionName) => {
+    for (const candidate of candidates) {
+      if (await doesEmailExistInCollection(collectionName, candidate)) return true;
+    }
+    return false;
+  };
 
   try {
-    if (await doesEmailExistInCollection('users', normalizedEmail)) return true;
+    if (await tryCandidates('users')) return true;
   } catch (err) {
     console.warn('Unable to verify users collection email lookup.', err);
   }
 
   // Fallback lookups for environments where /users reads are restricted for admin clients.
   try {
-    if (await doesEmailExistInCollection('clients', normalizedEmail)) return true;
+    if (await tryCandidates('clients')) return true;
   } catch {
     // Ignore fallback lookup errors.
   }
 
   try {
-    if (await doesEmailExistInCollection('adminUsers', normalizedEmail)) return true;
+    if (await tryCandidates('adminUsers')) return true;
   } catch {
     // Ignore fallback lookup errors.
   }
@@ -204,26 +238,65 @@ export const deleteProgressEntry = async (docId) => {
 
 // ─── Nutrition Logs ─────────────────────────────────────
 export const saveNutritionLog = async (data) => {
+  const reviewStatus = data.reviewStatus || 'pending';
+
   const ref = await addDoc(collection(db, 'nutritionLogs'), {
     ...data,
+    reviewStatus,
+    approved: reviewStatus === 'approved',
+    reviewedBy: data.reviewedBy || null,
+    reviewedAt: data.reviewedAt || null,
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
   return ref.id;
 };
 
 export const getNutritionLogs = async (uid, maxResults = 30) => {
-  const q = query(
-    collection(db, 'nutritionLogs'),
+  const constraints = [
     where('userId', '==', uid),
     orderBy('date', 'desc'),
-    limit(maxResults)
-  );
+  ];
+
+  if (Number.isFinite(maxResults) && maxResults > 0) {
+    constraints.push(limit(maxResults));
+  }
+
+  const q = query(collection(db, 'nutritionLogs'), ...constraints);
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 };
 
+export const getNutritionLogsForUserIds = async (userIds, maxResultsPerUser = null) => {
+  const uniqueIds = [...new Set((userIds || []).filter(Boolean))];
+  if (uniqueIds.length === 0) return [];
+
+  const snapshots = await Promise.all(uniqueIds.map((uid) => getNutritionLogs(uid, maxResultsPerUser)));
+  const rows = snapshots.flat();
+
+  return rows.sort((a, b) => {
+    const dateDiff = (b.date || '').localeCompare(a.date || '');
+    if (dateDiff !== 0) return dateDiff;
+    return getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt);
+  });
+};
+
 export const deleteNutritionLog = async (docId) => {
   await deleteDoc(doc(db, 'nutritionLogs', docId));
+};
+
+export const updateNutritionLogReview = async (docId, { reviewStatus, reviewedBy = null } = {}) => {
+  const normalizedStatus = ['pending', 'approved', 'rejected'].includes(reviewStatus)
+    ? reviewStatus
+    : 'pending';
+
+  await updateDoc(doc(db, 'nutritionLogs', docId), {
+    reviewStatus: normalizedStatus,
+    approved: normalizedStatus === 'approved',
+    reviewedBy,
+    reviewedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 };
 
 export const clearNutritionLogs = async (uid) => {
@@ -253,13 +326,134 @@ export const clearNutritionLogs = async (uid) => {
 
 // ─── Clients ────────────────────────────────────────────
 export const createClient = async (ownerId, data) => {
-  const ref = await addDoc(collection(db, 'clients'), {
+  const normalizedEmail = normalizeEmail(data?.email);
+
+  let linkedUser = null;
+  if (normalizedEmail) {
+    try {
+      linkedUser = await findUserAccountByEmail(normalizedEmail);
+    } catch (err) {
+      console.warn('Unable to check for existing user account while creating client.', err);
+    }
+  }
+
+  const payload = {
     ...data,
+    email: normalizedEmail || '',
     ownerId,
-    createdAt: serverTimestamp(),
+    linkedUserId: linkedUser?.id || null,
+    linkedAt: linkedUser ? serverTimestamp() : null,
     updatedAt: serverTimestamp(),
+  };
+
+  if (linkedUser?.id) {
+    const linkedRef = doc(db, 'clients', linkedUser.id);
+    const existingSnap = await getDoc(linkedRef);
+
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+
+      if (existingData.ownerId && existingData.ownerId !== ownerId) {
+        throw new Error('This registered user is already linked to another admin.');
+      }
+
+      await updateDoc(linkedRef, payload);
+      return {
+        id: linkedRef.id,
+        linkedUserId: linkedUser.id,
+        linkedExistingUser: true,
+      };
+    }
+
+    await setDoc(linkedRef, {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: linkedRef.id,
+      linkedUserId: linkedUser.id,
+      linkedExistingUser: true,
+    };
+  }
+
+  const ref = await addDoc(collection(db, 'clients'), {
+    ...payload,
+    createdAt: serverTimestamp(),
   });
-  return ref.id;
+  return {
+    id: ref.id,
+    linkedUserId: null,
+    linkedExistingUser: false,
+  };
+};
+
+export const syncLinkedClientsForOwner = async (ownerId) => {
+  if (!ownerId) return [];
+
+  const clients = await getClients(ownerId);
+  let hasChanges = false;
+
+  for (const client of clients) {
+    const normalizedEmail = normalizeEmail(client.email);
+    if (!normalizedEmail) continue;
+
+    let linkedUser = null;
+    try {
+      linkedUser = await findUserAccountByEmail(normalizedEmail);
+    } catch {
+      continue;
+    }
+
+    if (!linkedUser?.id) continue;
+
+    const linkedRef = doc(db, 'clients', linkedUser.id);
+    const linkedSnap = await getDoc(linkedRef);
+
+    if (!linkedSnap.exists()) {
+      const { id: _discardId, ...clientData } = client;
+
+      await setDoc(linkedRef, {
+        ...clientData,
+        ownerId,
+        email: normalizedEmail,
+        linkedUserId: linkedUser.id,
+        linkedAt: client.linkedAt || serverTimestamp(),
+        createdAt: client.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      hasChanges = true;
+    } else {
+      const linkedData = linkedSnap.data();
+
+      if (linkedData.ownerId && linkedData.ownerId !== ownerId) {
+        continue;
+      }
+
+      const linkedEmail = normalizeEmail(linkedData.email);
+      const needsLinkMetadata = linkedData.linkedUserId !== linkedUser.id || linkedEmail !== normalizedEmail;
+
+      if (needsLinkMetadata) {
+        await updateDoc(linkedRef, {
+          linkedUserId: linkedUser.id,
+          email: normalizedEmail,
+          updatedAt: serverTimestamp(),
+        });
+        hasChanges = true;
+      }
+    }
+
+    if (client.id !== linkedUser.id && client.linkedUserId !== linkedUser.id) {
+      await updateDoc(doc(db, 'clients', client.id), {
+        linkedUserId: linkedUser.id,
+        linkedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      hasChanges = true;
+    }
+  }
+
+  return hasChanges ? getClients(ownerId) : clients;
 };
 
 export const getClients = async (ownerId) => {
@@ -441,7 +635,7 @@ export const createNotificationIfMissing = async (uniqueKey, data) => {
     if (!snap.empty) return snap.docs[0].id;
 
     return createNotification({ ...data, uniqueKey });
-  } catch (err) {
+  } catch {
     const existing = readFallbackNotifications().find((entry) => entry.uniqueKey === uniqueKey);
     if (existing) return existing.id;
     return createFallbackNotification({ ...data, uniqueKey });
@@ -491,7 +685,7 @@ export const getNotificationsForUser = async ({ userId, email, isAdmin = false, 
     return [...deduped.values()]
       .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
       .slice(0, maxResults);
-  } catch (err) {
+  } catch {
     return readFallbackNotifications()
       .filter((entry) => {
         if (userId && entry.recipientUserId === userId) return true;
@@ -512,7 +706,7 @@ export const markNotificationAsRead = async (docId) => {
       readAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  } catch (err) {
+  } catch {
     const nowIso = new Date().toISOString();
     const updated = readFallbackNotifications().map((entry) =>
       entry.id === docId ? { ...entry, read: true, readAt: nowIso, updatedAt: nowIso } : entry

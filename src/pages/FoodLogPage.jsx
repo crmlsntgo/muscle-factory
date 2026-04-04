@@ -332,8 +332,8 @@ export default function FoodLogPage() {
       </div>
 
       {/* Today's Summary */}
-      <div className="bg-gradient-to-br from-red-100 to-rose-100 rounded-2xl p-6 ring-1 ring-red-200">
-        <h2 className="text-lg font-semibold mb-4">Today's Totals</h2>
+      <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
+        <h2 className="text-lg font-semibold mb-4 text-slate-900">Today's Totals</h2>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div>
             <p className="text-sm text-slate-600">Calories</p>
