@@ -243,7 +243,20 @@ export default function NutritionPage() {
     };
   }, [currentUserId, fetchData, showAdminOverview]);
 
-  const handleChange = (e) => setForm((p) => ({ ...p, [e.target.name]: e.target.value }));
+  const sanitizeMacroValue = (name, value) => {
+    const digits = value.replace(/\D/g, '');
+    if (name === 'carbs') return digits.slice(0, 4);
+    if (name === 'protein' || name === 'fats') return digits.slice(0, 3);
+    return digits;
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    const sanitizedValue = ['protein', 'carbs', 'fats'].includes(name)
+      ? sanitizeMacroValue(name, value)
+      : value;
+    setForm((p) => ({ ...p, [name]: sanitizedValue }));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -691,15 +704,45 @@ export default function NutritionPage() {
           </div>
           <div>
             <label className="block text-sm text-slate-600 mb-1">Protein (g)</label>
-            <input type="number" name="protein" value={form.protein} onChange={handleChange} placeholder="150" className={inputClass} required />
+            <input
+              type="number"
+              name="protein"
+              value={form.protein}
+              onChange={handleChange}
+              placeholder="150"
+              className={inputClass}
+              min="0"
+              max="999"
+              required
+            />
           </div>
           <div>
             <label className="block text-sm text-slate-600 mb-1">Carbs (g)</label>
-            <input type="number" name="carbs" value={form.carbs} onChange={handleChange} placeholder="230" className={inputClass} required />
+            <input
+              type="number"
+              name="carbs"
+              value={form.carbs}
+              onChange={handleChange}
+              placeholder="230"
+              className={inputClass}
+              min="0"
+              max="9999"
+              required
+            />
           </div>
           <div>
             <label className="block text-sm text-slate-600 mb-1">Fats (g)</label>
-            <input type="number" name="fats" value={form.fats} onChange={handleChange} placeholder="55" className={inputClass} required />
+            <input
+              type="number"
+              name="fats"
+              value={form.fats}
+              onChange={handleChange}
+              placeholder="55"
+              className={inputClass}
+              min="0"
+              max="999"
+              required
+            />
           </div>
           <div className="flex items-end">
             <button

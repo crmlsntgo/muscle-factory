@@ -8,6 +8,7 @@ import {
   getClient,
   getClients,
   getGymLogs,
+  getMemberships,
   getNutritionLogs,
   getUserClient,
 } from '../services/firestoreService';
@@ -48,6 +49,19 @@ const parseLogDate = (value) => {
   return parsed;
 };
 
+const getDaysUntil = (dateString) => {
+  if (!dateString) return null;
+
+  const expiry = new Date(dateString);
+  if (Number.isNaN(expiry.getTime())) return null;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  expiry.setHours(0, 0, 0, 0);
+
+  return Math.ceil((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+};
+
 function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
   const ring = { indigo: 'ring-red-200', cyan: 'ring-rose-200', amber: 'ring-red-200', emerald: 'ring-red-200' };
   const text = { indigo: 'text-red-700', cyan: 'text-rose-600', amber: 'text-red-600', emerald: 'text-red-600' };
@@ -73,6 +87,7 @@ export default function DashboardPage() {
   const [quickStats, setQuickStats] = useState({
     loading: false,
     pendingApprovals: 0,
+    expiringMemberships: 0,
     weeklyVisits: 0,
     weeklyApproved: 0,
     weekDelta: 0,
@@ -135,6 +150,7 @@ export default function DashboardPage() {
       setQuickStats({
         loading: false,
         pendingApprovals: 0,
+        expiringMemberships: 0,
         weeklyVisits: 0,
         weeklyApproved: 0,
         weekDelta: 0,
@@ -155,7 +171,11 @@ export default function DashboardPage() {
       setQuickStats((prev) => ({ ...prev, loading: true }));
 
       try {
-        const [rows, clients] = await Promise.all([getGymLogs(), getClients(user.uid)]);
+        const [rows, clients, memberships] = await Promise.all([
+          getGymLogs(),
+          getClients(user.uid),
+          getMemberships(),
+        ]);
         const {
           noShowWindowDays,
           adherenceWindowDays,
@@ -254,11 +274,16 @@ export default function DashboardPage() {
 
         const weekDelta = weeklyRows.length - previousWeeklyRows.length;
         const weekTrend = weekDelta > 0 ? 'up' : weekDelta < 0 ? 'down' : 'flat';
+        const expiringMemberships = memberships.filter((record) => {
+          const daysLeft = getDaysUntil(record.expirationDate);
+          return daysLeft != null && daysLeft >= 0 && daysLeft <= 3;
+        }).length;
 
         if (!cancelled) {
           setQuickStats({
             loading: false,
             pendingApprovals: rows.filter((row) => !row.approved).length,
+            expiringMemberships,
             weeklyVisits: weeklyRows.length,
             weeklyApproved: weeklyRows.filter((row) => !!row.approved).length,
             weekDelta,
@@ -341,7 +366,7 @@ export default function DashboardPage() {
       badge: isAdmin ? (quickStats.loading ? '...' : `${quickStats.pendingApprovals}`) : null,
     },
     {
-      label: 'Add Member',
+      label: 'Add Client',
       description: 'Create and manage member profiles for coaching.',
       tooltip: 'Open member management.',
       to: '/client',
@@ -350,13 +375,22 @@ export default function DashboardPage() {
       badge: null,
     },
     {
-      label: 'Go to Nutrition',
-      description: 'Track meals, calories, and macro totals quickly.',
-      tooltip: 'Open nutrition tracking.',
-      to: '/nutrition',
+      label: 'Go to Memberships',
+      description:
+        isAdmin && !quickStats.loading
+          ? quickStats.expiringMemberships > 0
+            ? `${quickStats.expiringMemberships} membership${quickStats.expiringMemberships === 1 ? '' : 's'} nearing expiration.`
+            : 'No memberships are near expiration right now.'
+          : 'Manage plans, renewals, and upcoming expirations.',
+      tooltip: 'Open memberships page.',
+      to: '/memberships',
+      state:
+        isAdmin && quickStats.expiringMemberships > 0
+          ? { highlightExpiringMemberships: true }
+          : null,
       icon: HiOutlineFire,
-      adminOnly: false,
-      badge: null,
+      adminOnly: true,
+      badge: isAdmin && quickStats.expiringMemberships > 0 ? `${quickStats.expiringMemberships}` : null,
     },
   ];
 
@@ -519,6 +553,7 @@ export default function DashboardPage() {
                 <Link
                   key={action.label}
                   to={action.to}
+                  state={action.state || undefined}
                   title={action.tooltip}
                   className="rounded-xl border border-red-100 bg-white px-4 py-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-red-300 hover:shadow-sm"
                 >

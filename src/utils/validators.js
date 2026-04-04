@@ -4,7 +4,8 @@ export const validateEmail = (email) => {
 };
 
 export const validateAlphabeticName = (name) => {
-  const re = /^[A-Za-z\s]+$/;
+  if (!name) return false;
+  const re = /^[\p{L}\s'-]+$/u;
   return re.test(name.trim());
 };
 

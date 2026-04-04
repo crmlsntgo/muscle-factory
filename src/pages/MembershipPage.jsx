@@ -11,8 +11,9 @@ import {
 import toast from 'react-hot-toast';
 import { HiOutlinePencil, HiOutlineSearch, HiOutlineTrash } from 'react-icons/hi';
 import { FaSort, FaSortDown, FaSortUp } from 'react-icons/fa';
-import { validateEmail } from '../utils/validators';
+import { validateEmail, validateAlphabeticName } from '../utils/validators';
 import { useAuth } from '../context/AuthContext';
+import { useLocation } from 'react-router-dom';
 
 const MEMBERSHIP_TYPES = ['Monthly', 'Yearly'];
 const PAYMENT_METHODS = ['Cash', 'GCash', 'Card', 'Bank Transfer'];
@@ -34,6 +35,7 @@ const initialDeleteModal = {
 
 export default function MembershipPage() {
   const { user } = useAuth();
+  const location = useLocation();
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -43,6 +45,8 @@ export default function MembershipPage() {
   const [editingId, setEditingId] = useState(null);
   const [sortConfig, setSortConfig] = useState({ key: 'memberName', direction: 'asc' });
   const [deleteModal, setDeleteModal] = useState(initialDeleteModal);
+  const [highlightedRecordIds, setHighlightedRecordIds] = useState([]);
+  const [emailLookup, setEmailLookup] = useState({ status: 'idle', exists: false });
   const [form, setForm] = useState(initialForm);
 
   const normalizeEmail = (value) => value.trim().toLowerCase();
@@ -139,6 +143,66 @@ export default function MembershipPage() {
     fetchRecords();
   }, []);
 
+  useEffect(() => {
+    if (!location.state?.highlightExpiringMemberships || records.length === 0) return;
+
+    const ids = records
+      .filter((record) => {
+        const daysLeft = getDaysUntilExpiration(record.expirationDate);
+        return daysLeft != null && daysLeft >= 0 && daysLeft <= 3;
+      })
+      .map((record) => record.id);
+
+    if (!ids.length) return;
+
+    setHighlightedRecordIds(ids);
+
+    window.history.replaceState({}, document.title);
+
+    const timer = window.setTimeout(() => {
+      setHighlightedRecordIds([]);
+    }, 4500);
+
+    return () => window.clearTimeout(timer);
+  }, [location.state, records]);
+
+  useEffect(() => {
+    const rawEmail = form.memberEmail.trim();
+
+    if (!rawEmail) {
+      setEmailLookup({ status: 'idle', exists: false });
+      return;
+    }
+
+    const normalizedEmail = normalizeEmail(rawEmail);
+
+    if (!validateEmail(normalizedEmail)) {
+      setEmailLookup({ status: 'invalid', exists: false });
+      return;
+    }
+
+    let cancelled = false;
+    setEmailLookup({ status: 'checking', exists: false });
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const exists = await doesAccountEmailExist(normalizedEmail);
+        if (!cancelled) {
+          setEmailLookup({ status: exists ? 'exists' : 'missing', exists });
+        }
+      } catch {
+        if (!cancelled) {
+          setEmailLookup({ status: 'missing', exists: false });
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.memberEmail]);
+
   const handleChange = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
@@ -146,6 +210,7 @@ export default function MembershipPage() {
   const resetForm = () => {
     setForm(initialForm);
     setEditingId(null);
+    setEmailLookup({ status: 'idle', exists: false });
   };
 
   const handleEdit = (record) => {
@@ -264,9 +329,11 @@ export default function MembershipPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const normalizedMemberEmail = normalizeEmail(form.memberEmail);
+
     const payload = {
       memberName: form.memberName.trim(),
-      memberEmail: normalizeEmail(form.memberEmail),
+      memberEmail: normalizedMemberEmail || '',
       membershipType: form.membershipType,
       startDate: form.startDate,
       expirationDate: form.expirationDate,
@@ -274,13 +341,9 @@ export default function MembershipPage() {
     };
 
     if (!payload.memberName) return toast.error('Member name is required');
-    if (!payload.memberEmail) return toast.error('Email is required');
-    if (!validateEmail(payload.memberEmail)) return toast.error('Enter a valid email address');
-
-    const accountExists = await doesAccountEmailExist(payload.memberEmail);
-    if (!accountExists) {
-      return toast.error('This email does not exist for any account');
-    }
+    if (!validateAlphabeticName(payload.memberName))
+      return toast.error('Member name can only contain letters, spaces, hyphens, and apostrophes');
+    if (payload.memberEmail && !validateEmail(payload.memberEmail)) return toast.error('Enter a valid email address');
 
     if (!payload.membershipType) return toast.error('Membership type is required');
     if (!payload.startDate) return toast.error('Starting date is required');
@@ -313,8 +376,13 @@ export default function MembershipPage() {
     const memberEmail = normalizeEmail(form.memberEmail);
 
     if (!memberName) return toast.error('Member name is required');
+    if (!validateAlphabeticName(memberName))
+      return toast.error('Member name can only contain letters, spaces, hyphens, and apostrophes');
     if (!memberEmail) return toast.error('Email is required to send alert');
     if (!validateEmail(memberEmail)) return toast.error('Enter a valid email address');
+
+    const accountExists = await doesAccountEmailExist(memberEmail);
+    if (!accountExists) return toast.error('Email is not registered to an account.');
 
     const daysLeft = getDaysUntilExpiration(form.expirationDate);
     const expiryText = formatDaysLeft(daysLeft, form.expirationDate || 'soon');
@@ -362,7 +430,7 @@ export default function MembershipPage() {
             <input
               type="text"
               value={form.memberName}
-              onChange={(e) => handleChange('memberName', e.target.value)}
+              onChange={(e) => handleChange('memberName', e.target.value.replace(/[^\p{L}\s'-]/gu, ''))}
               className={inputClass}
               placeholder="Full Name"
               required
@@ -370,15 +438,22 @@ export default function MembershipPage() {
           </div>
 
           <div>
-            <label className="block text-sm text-slate-600 mb-1">Member Email</label>
+            <label className="block text-sm text-slate-600 mb-1">Member Email (Optional)</label>
             <input
               type="email"
               value={form.memberEmail}
               onChange={(e) => handleChange('memberEmail', e.target.value)}
               className={inputClass}
               placeholder="member@email.com"
-              required
             />
+            {form.memberEmail.trim() !== '' && (
+              <p className={`mt-1 text-xs ${emailLookup.exists ? 'text-emerald-700' : 'text-slate-500'}`}>
+                {emailLookup.status === 'checking' && 'Checking account email...'}
+                {emailLookup.status === 'exists' && 'Registered account detected. You can send alerts in edit mode.'}
+                {emailLookup.status === 'missing' && 'Email is not registered. Alert button stays hidden.'}
+                {emailLookup.status === 'invalid' && 'Enter a valid email format.'}
+              </p>
+            )}
           </div>
 
           <div>
@@ -451,14 +526,16 @@ export default function MembershipPage() {
               >
                 Cancel Edit
               </button>
-              <button
-                type="button"
-                onClick={handleSendAlert}
-                disabled={sendingAlert || saving}
-                className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold transition-colors"
-              >
-                {sendingAlert ? 'Sending...' : 'Send Alert'}
-              </button>
+              {emailLookup.exists && (
+                <button
+                  type="button"
+                  onClick={handleSendAlert}
+                  disabled={sendingAlert || saving}
+                  className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold transition-colors"
+                >
+                  {sendingAlert ? 'Sending...' : 'Send Alert'}
+                </button>
+              )}
             </>
           )}
         </div>
@@ -548,14 +625,20 @@ export default function MembershipPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredRecords.map((record) => (
-                  <tr key={record.id} className="border-b border-red-100/50">
-                    <td className="py-3 pr-4 font-medium">{record.memberName}</td>
-                    <td className="py-3 pr-4 text-slate-600">{record.memberEmail || '—'}</td>
-                    <td className="py-3 pr-4">{record.membershipType}</td>
-                    <td className="py-3 pr-4">{record.startDate || '—'}</td>
-                    <td className="py-3 pr-4">{record.expirationDate}</td>
-                    <td className="py-3 pr-4">{record.paymentMethod}</td>
+                {filteredRecords.map((record) => {
+                  const isHighlighted = highlightedRecordIds.includes(record.id);
+                  const rowClass = isHighlighted
+                    ? 'border-2 border-red-400 bg-red-50/70 shadow-[0_0_0_1px_rgba(239,68,68,0.35)]'
+                    : 'border-b border-red-100/50';
+
+                  return (
+                  <tr key={record.id} className={rowClass}>
+                    <td className={`py-3 pr-4 font-medium ${isHighlighted ? 'text-red-800' : ''}`}>{record.memberName}</td>
+                    <td className={`py-3 pr-4 text-slate-600 ${isHighlighted ? 'text-red-700' : ''}`}>{record.memberEmail || '—'}</td>
+                    <td className={`py-3 pr-4 ${isHighlighted ? 'text-red-700' : ''}`}>{record.membershipType}</td>
+                    <td className={`py-3 pr-4 ${isHighlighted ? 'text-red-700' : ''}`}>{record.startDate || '—'}</td>
+                    <td className={`py-3 pr-4 ${isHighlighted ? 'text-red-800 font-semibold' : ''}`}>{record.expirationDate}</td>
+                    <td className={`py-3 pr-4 ${isHighlighted ? 'text-red-700' : ''}`}>{record.paymentMethod}</td>
                     <td className="py-3 pr-4">
                       <div className="flex gap-2">
                         <button
@@ -575,7 +658,7 @@ export default function MembershipPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                )})}
               </tbody>
             </table>
           </div>
