@@ -35,6 +35,8 @@ const ADMIN_PAGE_LINKS = [
   { to: '/gym-logs', label: 'Gym Logs' },
 ];
 
+const SUPER_ADMIN_PAGE_LINKS = [{ to: '/admin-users', label: 'Admin Users' }];
+
 
 
 const getDaysUntil = (dateString) => {
@@ -149,7 +151,7 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss, isDark }) {
 }
 
 export default function Navbar() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isSuperAdmin, role } = useAuth();
   const { isDark } = useTheme();
   const { activeUserData, clearActiveUser } = useActiveUser();
   const { lockdownActive } = useLockdown();
@@ -177,10 +179,13 @@ export default function Navbar() {
 
   const memberPageLinks = useMemo(() => MEMBER_PAGE_LINKS, []);
 
+  const currentRoleLabel = role === 'super-admin' ? 'Super Admin' : role === 'admin' ? 'Admin' : 'User';
+
   const adminPageLinks = useMemo(() => {
     if (!isAdmin) return [];
+    if (isSuperAdmin) return [...ADMIN_PAGE_LINKS, ...SUPER_ADMIN_PAGE_LINKS];
     return ADMIN_PAGE_LINKS;
-  }, [isAdmin]);
+  }, [isAdmin, isSuperAdmin]);
 
   const isPageDisabled = (to) => lockdownActive && to !== '/gym-logs';
   const notificationsDisabled = lockdownActive;
@@ -241,6 +246,7 @@ export default function Navbar() {
         userId: user.uid,
         email: user.email,
         isAdmin,
+        isSuperAdmin,
         maxResults: 20,
       });
       setNotifications(rows);
@@ -351,7 +357,7 @@ export default function Navbar() {
       disposed = true;
       clearInterval(interval);
     };
-  }, [user?.uid, user?.email, isAdmin, notificationsDisabled]);
+  }, [user?.uid, user?.email, isAdmin, isSuperAdmin, notificationsDisabled]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -745,7 +751,17 @@ export default function Navbar() {
                       Admin Control
                     </button>
                   )}
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleNavigate('/admin-users')}
+                      className="w-full rounded-xl border border-transparent bg-white px-4 py-3 text-left text-base font-semibold text-slate-700 transition-all duration-300 hover:border-red-100 hover:bg-red-50 hover:text-red-700"
+                    >
+                      Admin Users
+                    </button>
+                  )}
               <p className="truncate text-xs font-semibold uppercase tracking-wide text-slate-500">Signed in as {currentUserName}</p>
+              <p className="truncate text-[11px] font-semibold uppercase tracking-wide text-slate-400">Role: {currentRoleLabel}</p>
               {lockdownActive ? (
                 <p className="mt-2 rounded-lg bg-red-100 px-3 py-2 text-xs text-red-700">
                   Lockdown active. Profile and account controls are disabled.

@@ -10,8 +10,19 @@ export const useAuth = () => useContext(AuthContext);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [role, setRole] = useState('user');
   const [loading, setLoading] = useState(true);
+
+  const resolveRole = async (uid) => {
+    const [superAdminSnap, adminSnap] = await Promise.all([
+      getDoc(doc(db, 'superAdmins', uid)),
+      getDoc(doc(db, 'adminUsers', uid)),
+    ]);
+
+    if (superAdminSnap.exists()) return 'super-admin';
+    if (adminSnap.exists()) return 'admin';
+    return 'user';
+  };
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
@@ -19,17 +30,17 @@ export function AuthProvider({ children }) {
       setUser(u);
 
       if (!u) {
-        setIsAdmin(false);
+        setRole('user');
         setLoading(false);
         return;
       }
 
       try {
-        const adminSnap = await getDoc(doc(db, 'adminUsers', u.uid));
-        setIsAdmin(adminSnap.exists());
+        const resolvedRole = await resolveRole(u.uid);
+        setRole(resolvedRole);
       } catch (err) {
-        console.error('Failed to resolve admin role', err);
-        setIsAdmin(false);
+        console.error('Failed to resolve user role', err);
+        setRole('user');
       } finally {
         setLoading(false);
       }
@@ -37,9 +48,8 @@ export function AuthProvider({ children }) {
     return unsub;
   }, []);
 
-  return (
-    <AuthContext.Provider value={{ user, loading, isAdmin }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  const isSuperAdmin = role === 'super-admin';
+  const isAdmin = isSuperAdmin || role === 'admin';
+
+  return <AuthContext.Provider value={{ user, loading, role, isAdmin, isSuperAdmin }}>{children}</AuthContext.Provider>;
 }

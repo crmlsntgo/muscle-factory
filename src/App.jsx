@@ -118,7 +118,7 @@ export default function App() {
                 <Route
                   path="/admin-users"
                   element={
-                    <ProtectedRoute requireAdmin>
+                    <ProtectedRoute requireSuperAdmin>
                       <AdminUsersPage />
                     </ProtectedRoute>
                   }

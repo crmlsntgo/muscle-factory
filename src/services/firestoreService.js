@@ -172,6 +172,12 @@ export const doesAccountEmailExist = async (email) => {
     // Ignore fallback lookup errors.
   }
 
+  try {
+    if (await tryCandidates('superAdmins')) return true;
+  } catch {
+    // Ignore fallback lookup errors.
+  }
+
   return false;
 };
 
@@ -538,8 +544,13 @@ export const deleteCustomFood = async (docId) => {
 };
 
 // ─── Admin Users ────────────────────────────────────────
-export const createAdminUser = async (uid, data) => {
-  const ref = doc(db, 'adminUsers', uid);
+const normalizePrivilegedRole = (role) => (role === 'super-admin' ? 'super-admin' : 'admin');
+
+const resolvePrivilegedCollection = (role) =>
+  normalizePrivilegedRole(role) === 'super-admin' ? 'superAdmins' : 'adminUsers';
+
+const upsertPrivilegedRoleUser = async (collectionName, uid, data) => {
+  const ref = doc(db, collectionName, uid);
   const existing = await getDoc(ref);
 
   if (existing.exists()) {
@@ -558,15 +569,39 @@ export const createAdminUser = async (uid, data) => {
   });
 };
 
-export const getAdminUsers = async () => {
-  const snap = await getDocs(collection(db, 'adminUsers'));
-  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+export const upsertPrivilegedUser = async (uid, data, role = 'admin') => {
+  const collectionName = resolvePrivilegedCollection(role);
+  await upsertPrivilegedRoleUser(collectionName, uid, data);
+};
+
+export const createAdminUser = async (uid, data) => {
+  await upsertPrivilegedUser(uid, data, 'admin');
+};
+
+export const createSuperAdminUser = async (uid, data) => {
+  await upsertPrivilegedUser(uid, data, 'super-admin');
+};
+
+const mapRoleRows = (snap, role) => snap.docs.map((d) => ({ id: d.id, role, ...d.data() }));
+
+export const getPrivilegedUsers = async () => {
+  const [superAdminSnap, adminSnap] = await Promise.all([
+    getDocs(collection(db, 'superAdmins')),
+    getDocs(collection(db, 'adminUsers')),
+  ]);
+
+  const rows = [...mapRoleRows(superAdminSnap, 'super-admin'), ...mapRoleRows(adminSnap, 'admin')];
 
   return rows.sort((a, b) => {
     const aTime = a.createdAt?.seconds ?? 0;
     const bTime = b.createdAt?.seconds ?? 0;
     return bTime - aTime;
   });
+};
+
+export const getAdminUsers = async () => {
+  const rows = await getPrivilegedUsers();
+  return rows.filter((entry) => entry.role === 'admin');
 };
 
 // ─── Membership Records ─────────────────────────────────
@@ -642,9 +677,9 @@ export const createNotificationIfMissing = async (uniqueKey, data) => {
   }
 };
 
-export const getNotificationsForUser = async ({ userId, email, isAdmin = false, maxResults = 20 }) => {
+export const getNotificationsForUser = async ({ userId, email, isAdmin = false, isSuperAdmin = false, maxResults = 20 }) => {
   const normalizedEmail = normalizeEmail(email);
-  if (!userId && !normalizedEmail && !isAdmin) return [];
+  if (!userId && !normalizedEmail && !isAdmin && !isSuperAdmin) return [];
 
   try {
     const requests = [];
@@ -666,6 +701,12 @@ export const getNotificationsForUser = async ({ userId, email, isAdmin = false, 
     if (isAdmin) {
       requests.push(
         getDocs(query(collection(db, 'notifications'), where('recipientRole', '==', 'admin'), limit(maxResults)))
+      );
+    }
+
+    if (isSuperAdmin) {
+      requests.push(
+        getDocs(query(collection(db, 'notifications'), where('recipientRole', '==', 'super-admin'), limit(maxResults)))
       );
     }
 
@@ -691,6 +732,7 @@ export const getNotificationsForUser = async ({ userId, email, isAdmin = false, 
         if (userId && entry.recipientUserId === userId) return true;
         if (normalizedEmail && normalizeEmail(entry.recipientEmail) === normalizedEmail) return true;
         if (isAdmin && entry.recipientRole === 'admin') return true;
+        if (isSuperAdmin && entry.recipientRole === 'super-admin') return true;
         if (entry.recipientRole === 'all') return true;
         return false;
       })

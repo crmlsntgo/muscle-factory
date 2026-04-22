@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createAdminUser, getAdminUsers } from '../services/firestoreService';
+import { getPrivilegedUsers, upsertPrivilegedUser } from '../services/firestoreService';
 import { validateAlphabeticName, validateEmail } from '../utils/validators';
 import toast from 'react-hot-toast';
 import { HiOutlineSearch } from 'react-icons/hi';
@@ -8,7 +8,15 @@ const initialForm = {
   uid: '',
   name: '',
   email: '',
+  role: 'admin',
 };
+
+const ROLE_OPTIONS = [
+  { value: 'admin', label: 'Admin' },
+  { value: 'super-admin', label: 'Super Admin' },
+];
+
+const formatRoleLabel = (role) => (role === 'super-admin' ? 'Super Admin' : 'Admin');
 
 export default function AdminUsersPage() {
   const [admins, setAdmins] = useState([]);
@@ -23,11 +31,11 @@ export default function AdminUsersPage() {
   const fetchAdmins = async () => {
     setLoading(true);
     try {
-      const data = await getAdminUsers();
+      const data = await getPrivilegedUsers();
       setAdmins(data);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to load admin users');
+      toast.error('Failed to load privileged users');
     } finally {
       setLoading(false);
     }
@@ -95,11 +103,12 @@ export default function AdminUsersPage() {
     if (!term) return admins;
 
     return admins.filter((admin) => {
+      const role = formatRoleLabel(admin.role).toLowerCase();
       const uid = (admin.uid || admin.id || '').toLowerCase();
       const name = (admin.name || '').toLowerCase();
       const email = (admin.email || '').toLowerCase();
 
-      return uid.includes(term) || name.includes(term) || email.includes(term);
+      return role.includes(term) || uid.includes(term) || name.includes(term) || email.includes(term);
     });
   }, [admins, searchTerm]);
 
@@ -109,6 +118,7 @@ export default function AdminUsersPage() {
     const uid = form.uid.trim();
     const name = form.name.trim();
     const email = form.email.trim();
+    const role = form.role === 'super-admin' ? 'super-admin' : 'admin';
 
     if (!uid) {
       setUidError('UID is required');
@@ -148,8 +158,8 @@ export default function AdminUsersPage() {
 
     setSaving(true);
     try {
-      await createAdminUser(uid, payload);
-      toast.success('Admin account generated');
+      await upsertPrivilegedUser(uid, payload, role);
+      toast.success(`${formatRoleLabel(role)} account generated`);
       setForm(initialForm);
       setUidError('');
       setNameError('');
@@ -169,16 +179,31 @@ export default function AdminUsersPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold">Admin Account Generator</h1>
+        <h1 className="text-2xl font-bold">Privileged Account Manager</h1>
         <p className="text-slate-600 text-sm mt-1">
-          Register users as admins by writing their UID to the adminUsers collection.
+          Register users as admins or super admins by writing their UID into role collections.
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-6 ring-1 ring-red-100 space-y-4">
-        <h2 className="text-lg font-semibold">Generate New Admin Account</h2>
+        <h2 className="text-lg font-semibold">Generate Privileged Account</h2>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-4">
+          <div>
+            <label className="block text-sm text-slate-600 mb-1">Role *</label>
+            <select
+              value={form.role}
+              onChange={(e) => setForm((prev) => ({ ...prev, role: e.target.value }))}
+              className={inputClass}
+            >
+              {ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label className="block text-sm text-slate-600 mb-1">User UID *</label>
             <input
@@ -232,14 +257,14 @@ export default function AdminUsersPage() {
 
       <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Existing Admin Users</h2>
+          <h2 className="text-lg font-semibold">Existing Privileged Users</h2>
           <div className="relative w-full sm:w-72">
             <HiOutlineSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" size={18} />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search UID, name, email..."
+              placeholder="Search role, UID, name, email..."
               className="w-full rounded-lg bg-rose-50 border border-red-200 text-slate-900 placeholder-gray-500 pl-10 pr-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-red-400 focus:border-transparent"
             />
           </div>
@@ -250,12 +275,13 @@ export default function AdminUsersPage() {
             <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-red-600" />
           </div>
         ) : filteredAdmins.length === 0 ? (
-          <p className="text-slate-600">{searchTerm ? 'No matching admin users found.' : 'No admin accounts found.'}</p>
+          <p className="text-slate-600">{searchTerm ? 'No matching privileged users found.' : 'No privileged accounts found.'}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="text-slate-600 border-b border-red-100">
                 <tr>
+                  <th className="pb-3 pr-4">Role</th>
                   <th className="pb-3 pr-4">UID</th>
                   <th className="pb-3 pr-4">Name</th>
                   <th className="pb-3 pr-4">Email</th>
@@ -271,6 +297,7 @@ export default function AdminUsersPage() {
 
                   return (
                     <tr key={admin.id} className="border-b border-red-100/50">
+                      <td className="py-3 pr-4">{formatRoleLabel(admin.role)}</td>
                       <td className="py-3 pr-4 font-mono text-xs text-slate-700">{admin.uid || admin.id}</td>
                       <td className="py-3 pr-4">{admin.name || '—'}</td>
                       <td className="py-3 pr-4">{admin.email || '—'}</td>

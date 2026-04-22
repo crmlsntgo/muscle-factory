@@ -38,7 +38,7 @@ const adminLinks = [
 ];
 
 export default function Sidebar() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isSuperAdmin, role } = useAuth();
   const { lockdownActive } = useLockdown();
   const { theme, toggleTheme } = useTheme();
   const { activeUserData, clearActiveUser } = useActiveUser();
@@ -55,6 +55,12 @@ export default function Sidebar() {
     user?.displayName ||
     user?.email?.split('@')?.[0] ||
     'Account';
+
+  const currentRoleLabel = role === 'super-admin' ? 'Super Admin' : role === 'admin' ? 'Admin' : 'User';
+
+  const visibleAdminLinks = isSuperAdmin
+    ? [...adminLinks, { to: '/admin-users', label: 'Admin Users', icon: FaUserShield }]
+    : adminLinks;
 
   const isDark = theme === 'dark';
 
@@ -172,7 +178,7 @@ export default function Sidebar() {
                 Administration
               </p>
               <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-                {adminLinks.map(({ to, label, icon: Icon }) => {
+                {visibleAdminLinks.map(({ to, label, icon: Icon }) => {
                   const isActive = location.pathname === to;
                   const disabled = isLinkDisabled(to);
 
@@ -219,7 +225,10 @@ export default function Sidebar() {
           >
             <span className="flex items-center gap-2 min-w-0">
               <FaUserCircle className="text-lg text-rose-600 shrink-0" />
-              <span className={`text-sm font-medium truncate ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>{currentUserName}</span>
+                <span className="min-w-0">
+                  <span className={`block text-sm font-medium truncate ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>{currentUserName}</span>
+                  <span className={`block text-[11px] uppercase tracking-wide ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>{currentRoleLabel}</span>
+                </span>
             </span>
             <FaChevronRight className={`text-xs transition-transform ${isDark ? 'text-slate-300' : 'text-slate-600'} ${menuOpen ? 'rotate-90' : ''}`} />
           </button>
@@ -269,6 +278,18 @@ export default function Sidebar() {
                     >
                       <FaUserShield className="text-red-700" />
                       Admin Control
+                    </button>
+                  )}
+                  {isSuperAdmin && (
+                    <button
+                      onClick={() => navigate('/admin-users')}
+                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
+                        isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-slate-800 hover:bg-rose-50'
+                      }`}
+                      role="menuitem"
+                    >
+                      <FaUserShield className="text-red-700" />
+                      Admin Users
                     </button>
                   )}
                   <button
