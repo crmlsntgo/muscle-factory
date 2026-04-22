@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
@@ -11,6 +12,7 @@ export const useAuth = () => useContext(AuthContext);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState('user');
+  const [accountName, setAccountName] = useState('');
   const [loading, setLoading] = useState(true);
 
   const resolveRole = async (uid) => {
@@ -24,6 +26,34 @@ export function AuthProvider({ children }) {
     return 'user';
   };
 
+  const resolveAccountName = async (authUser) => {
+    if (!authUser?.uid) return 'Account';
+
+    try {
+      const userSnap = await getDoc(doc(db, 'users', authUser.uid));
+      const profileName = userSnap.data()?.name;
+
+      if (typeof profileName === 'string' && profileName.trim()) {
+        return profileName.trim();
+      }
+    } catch (err) {
+      console.error('Failed to resolve account name', err);
+    }
+
+    return authUser.displayName || authUser.email?.split('@')?.[0] || 'Account';
+  };
+
+  const refreshAccountName = async () => {
+    if (!user) {
+      setAccountName('');
+      return '';
+    }
+
+    const nextName = await resolveAccountName(user);
+    setAccountName(nextName);
+    return nextName;
+  };
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setLoading(true);
@@ -31,16 +61,22 @@ export function AuthProvider({ children }) {
 
       if (!u) {
         setRole('user');
+        setAccountName('');
         setLoading(false);
         return;
       }
 
       try {
-        const resolvedRole = await resolveRole(u.uid);
+        const [resolvedRole, resolvedName] = await Promise.all([
+          resolveRole(u.uid),
+          resolveAccountName(u),
+        ]);
         setRole(resolvedRole);
+        setAccountName(resolvedName);
       } catch (err) {
         console.error('Failed to resolve user role', err);
         setRole('user');
+        setAccountName(u.displayName || u.email?.split('@')?.[0] || 'Account');
       } finally {
         setLoading(false);
       }
@@ -51,5 +87,9 @@ export function AuthProvider({ children }) {
   const isSuperAdmin = role === 'super-admin';
   const isAdmin = isSuperAdmin || role === 'admin';
 
-  return <AuthContext.Provider value={{ user, loading, role, isAdmin, isSuperAdmin }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, loading, role, isAdmin, isSuperAdmin, accountName, refreshAccountName }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }

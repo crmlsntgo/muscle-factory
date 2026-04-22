@@ -37,6 +37,9 @@ const ADMIN_PAGE_LINKS = [
 
 const SUPER_ADMIN_PAGE_LINKS = [{ to: '/admin-users', label: 'Admin Users' }];
 
+// New accounts should not receive historical/system-seeded notifications.
+const MEMBER_SYSTEM_ALERTS = [];
+
 
 
 const getDaysUntil = (dateString) => {
@@ -235,6 +238,11 @@ export default function Navbar() {
     [visibleNotifications]
   );
 
+  const accountCreatedAtMs = useMemo(() => {
+    const createdAt = Date.parse(user?.metadata?.creationTime || '');
+    return Number.isNaN(createdAt) ? 0 : createdAt;
+  }, [user?.metadata?.creationTime]);
+
   const loadNotifications = async () => {
     if (!user || notificationsDisabled) {
       setNotifications([]);
@@ -248,6 +256,7 @@ export default function Navbar() {
         isAdmin,
         isSuperAdmin,
         maxResults: 20,
+        minCreatedAtMs: accountCreatedAtMs,
       });
       setNotifications(rows);
     } catch (err) {
@@ -357,7 +366,7 @@ export default function Navbar() {
       disposed = true;
       clearInterval(interval);
     };
-  }, [user?.uid, user?.email, isAdmin, isSuperAdmin, notificationsDisabled]);
+  }, [user?.uid, user?.email, isAdmin, isSuperAdmin, notificationsDisabled, accountCreatedAtMs]);
 
   useEffect(() => {
     if (!popoverOpen) return;

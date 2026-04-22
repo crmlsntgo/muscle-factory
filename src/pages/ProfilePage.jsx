@@ -20,7 +20,7 @@ const initialForm = {
 };
 
 export default function ProfilePage() {
-  const { user } = useAuth();
+  const { user, refreshAccountName } = useAuth();
   const { activeUserData, switchToMainAccount } = useActiveUser();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -98,6 +98,7 @@ export default function ProfilePage() {
       };
 
       await updateUserClient(user.uid, profileData);
+      await refreshAccountName();
       toast.success('Profile updated!');
     } catch (err) {
       console.error(err);

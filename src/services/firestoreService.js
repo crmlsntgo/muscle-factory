@@ -677,9 +677,23 @@ export const createNotificationIfMissing = async (uniqueKey, data) => {
   }
 };
 
-export const getNotificationsForUser = async ({ userId, email, isAdmin = false, isSuperAdmin = false, maxResults = 20 }) => {
+export const getNotificationsForUser = async ({
+  userId,
+  email,
+  isAdmin = false,
+  isSuperAdmin = false,
+  maxResults = 20,
+  minCreatedAtMs = 0,
+}) => {
   const normalizedEmail = normalizeEmail(email);
   if (!userId && !normalizedEmail && !isAdmin && !isSuperAdmin) return [];
+
+  const minTimestamp = Number.isFinite(minCreatedAtMs) ? minCreatedAtMs : 0;
+
+  const filterByCreatedAt = (rows) => {
+    if (!minTimestamp) return rows;
+    return rows.filter((row) => getTimestampMs(row.createdAt) >= minTimestamp);
+  };
 
   try {
     const requests = [];
@@ -723,11 +737,12 @@ export const getNotificationsForUser = async ({ userId, email, isAdmin = false, 
       });
     });
 
-    return [...deduped.values()]
+    return filterByCreatedAt([...deduped.values()])
       .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
       .slice(0, maxResults);
   } catch {
-    return readFallbackNotifications()
+    return filterByCreatedAt(
+      readFallbackNotifications()
       .filter((entry) => {
         if (userId && entry.recipientUserId === userId) return true;
         if (normalizedEmail && normalizeEmail(entry.recipientEmail) === normalizedEmail) return true;
@@ -736,6 +751,7 @@ export const getNotificationsForUser = async ({ userId, email, isAdmin = false, 
         if (entry.recipientRole === 'all') return true;
         return false;
       })
+    )
       .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
       .slice(0, maxResults);
   }

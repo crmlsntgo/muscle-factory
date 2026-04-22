@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { updateProfile } from 'firebase/auth';
 import { loginUser, loginWithGoogle, sendPasswordReset } from '../services/authService';
 import { createUserClient, getUserClient, updateUserClient } from '../services/firestoreService';
 import { validateEmail } from '../utils/validators';
@@ -57,7 +58,7 @@ export default function LoginPage() {
   const [resetting, setResetting] = useState(false);
   const navigate = useNavigate();
 
-  const ensureGoogleUserProfile = async (firebaseUser) => {
+  const ensureGoogleUserProfile = async (firebaseUser, isNewUser = false) => {
     if (!firebaseUser?.uid) throw new Error('Google login returned an invalid user account.');
 
     const existingUser = await getUserClient(firebaseUser.uid);
@@ -76,14 +77,33 @@ export default function LoginPage() {
         weight: { value: 70, unit: 'kg' },
         activityLevel: 'moderate',
         goal: 'maintain',
+        onboardingCompleted: false,
       });
-      return;
+      return { requiresAboutYou: true };
     }
 
-    const profileName = firebaseUser.displayName || existingUser.name || 'Member';
-    if (profileName !== existingUser.name) {
-      await updateUserClient(firebaseUser.uid, { name: profileName });
+    const updates = {};
+    const existingName = String(existingUser.name || '').trim();
+
+    if (!existingName && firebaseUser.displayName) {
+      updates.name = firebaseUser.displayName;
     }
+
+    if (!existingUser.email && firebaseUser.email) {
+      updates.email = firebaseUser.email;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await updateUserClient(firebaseUser.uid, updates);
+    }
+
+    const preferredName = String(updates.name || existingName || '').trim();
+    const hasCompletedOnboarding = existingUser.onboardingCompleted !== false;
+    if (preferredName && preferredName !== String(firebaseUser.displayName || '').trim()) {
+      await updateProfile(firebaseUser, { displayName: preferredName });
+    }
+
+    return { requiresAboutYou: !!isNewUser || !hasCompletedOnboarding || !existingName };
   };
 
   const handleSubmit = async (e) => {
@@ -124,11 +144,15 @@ export default function LoginPage() {
   const handleGoogleLogin = async () => {
     setGoogleLoading(true);
     try {
-      const { user: googleUser } = await loginWithGoogle();
-      await ensureGoogleUserProfile(googleUser);
+      const { user: googleUser, isNewUser } = await loginWithGoogle();
+      const { requiresAboutYou } = await ensureGoogleUserProfile(googleUser, isNewUser);
 
       toast.success('Signed in with Google!');
-      navigate('/dashboard', { state: { welcomeBack: true } });
+      if (requiresAboutYou) {
+        navigate('/about-you');
+      } else {
+        navigate('/dashboard', { state: { welcomeBack: true } });
+      }
     } catch (err) {
       toast.error(err.message?.replace('Firebase: ', '') || 'Google sign in failed');
     } finally {

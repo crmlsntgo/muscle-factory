@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useActiveUser } from '../../context/ActiveUserContext';
@@ -38,7 +38,7 @@ const adminLinks = [
 ];
 
 export default function Sidebar() {
-  const { user, isAdmin, isSuperAdmin, role } = useAuth();
+  const { user, isAdmin, isSuperAdmin, role, accountName } = useAuth();
   const { lockdownActive } = useLockdown();
   const { theme, toggleTheme } = useTheme();
   const { activeUserData, clearActiveUser } = useActiveUser();
@@ -52,6 +52,7 @@ export default function Sidebar() {
 
   const currentUserName =
     activeUserData?.name ||
+    accountName ||
     user?.displayName ||
     user?.email?.split('@')?.[0] ||
     'Account';
@@ -145,7 +146,7 @@ export default function Sidebar() {
               Navigation
             </p>
             <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-              {memberLinks.map(({ to, label, icon: Icon }) => {
+              {memberLinks.map(({ to, label, icon }) => {
                 const isActive = location.pathname === to;
                 const disabled = isLinkDisabled(to);
 
@@ -153,7 +154,7 @@ export default function Sidebar() {
                   return (
                     <span key={to} className={`${linkClass(false)} opacity-45 cursor-not-allowed pointer-events-none`}>
                       <span className="inline-flex items-center gap-2">
-                        <Icon className="text-xs" />
+                        {createElement(icon, { className: 'text-xs' })}
                         <span>{label}</span>
                       </span>
                     </span>
@@ -163,7 +164,7 @@ export default function Sidebar() {
                 return (
                   <Link key={to} to={to} className={linkClass(isActive)}>
                     <span className="inline-flex items-center gap-2">
-                      <Icon className="text-xs" />
+                      {createElement(icon, { className: 'text-xs' })}
                       <span>{label}</span>
                     </span>
                   </Link>
@@ -178,7 +179,7 @@ export default function Sidebar() {
                 Administration
               </p>
               <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-                {visibleAdminLinks.map(({ to, label, icon: Icon }) => {
+                {visibleAdminLinks.map(({ to, label, icon }) => {
                   const isActive = location.pathname === to;
                   const disabled = isLinkDisabled(to);
 
@@ -186,7 +187,7 @@ export default function Sidebar() {
                     return (
                       <span key={to} className={`${linkClass(false)} opacity-45 cursor-not-allowed pointer-events-none`}>
                         <span className="inline-flex items-center gap-2">
-                          <Icon className="text-xs" />
+                          {createElement(icon, { className: 'text-xs' })}
                           <span>{label}</span>
                         </span>
                       </span>
@@ -196,7 +197,7 @@ export default function Sidebar() {
                   return (
                     <Link key={to} to={to} className={linkClass(isActive)}>
                       <span className="inline-flex items-center gap-2">
-                        <Icon className="text-xs" />
+                        {createElement(icon, { className: 'text-xs' })}
                         <span>{label}</span>
                       </span>
                     </Link>
