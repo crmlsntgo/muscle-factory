@@ -1,6 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  getAdditionalUserInfo,
+  GoogleAuthProvider,
   signInWithEmailAndPassword,
+  signInWithPopup,
   sendPasswordResetEmail,
   signOut,
   updateProfile,
@@ -39,6 +42,19 @@ export const registerUser = async (email, password, displayName) => {
 export const loginUser = async (email, password) => {
   const userCredential = await signInWithEmailAndPassword(auth, email, password);
   return userCredential.user;
+};
+
+export const loginWithGoogle = async () => {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  const userCredential = await signInWithPopup(auth, provider);
+  const additionalInfo = getAdditionalUserInfo(userCredential);
+
+  return {
+    user: userCredential.user,
+    isNewUser: additionalInfo?.isNewUser ?? false,
+  };
 };
 
 export const logoutUser = async () => {
