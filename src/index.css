@@ -861,7 +861,7 @@ body.theme-dark .calendar-icon-white::-webkit-calendar-picker-indicator {
 
 .mf-marker {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -883,8 +883,8 @@ body.theme-dark .calendar-icon-white::-webkit-calendar-picker-indicator {
 }
 
 .mf-marker-idle {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   background-color: #18181b;
   border: 2px solid rgba(255, 255, 255, 0.7);
   box-shadow:
@@ -898,8 +898,8 @@ body.theme-dark .calendar-icon-white::-webkit-calendar-picker-indicator {
 }
 
 .mf-marker-active {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   background-color: #ef4444;
   border: 2px solid #ffffff;
   box-shadow: 0 0 24px rgba(239, 68, 68, 0.9);
@@ -944,6 +944,13 @@ body.theme-dark .calendar-icon-white::-webkit-calendar-picker-indicator {
 }
 
 /* Dark frosted glass MapLibre controls (scoped to the map container only) */
+.mf-map-container .maplibregl-map,
+.mf-map-container .maplibregl-canvas-container,
+.mf-map-container .maplibregl-canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
 .mf-map-container .maplibregl-ctrl-group {
   background: rgba(12, 12, 17, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.12);

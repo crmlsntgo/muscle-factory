@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { motion } from 'motion/react';
+import { ArrowUpRight, RotateCcw, Search, X } from 'lucide-react';
 import {
   FaArrowRight,
   FaCheckCircle,
@@ -124,6 +126,7 @@ export default function LandingPage() {
   const [visibleTestimonialsCount, setVisibleTestimonialsCount] = useState(3);
   const testimonialDragStartRef = useRef(0);
   const sectionRefs = useRef({});
+  const branchRefs = useRef({});
 
   const maxCarouselIndex = Math.max(testimonials.length - visibleTestimonialsCount, 0);
 
@@ -211,10 +214,19 @@ export default function LandingPage() {
     }
   }, [testimonialIndex, maxCarouselIndex]);
 
+  useEffect(() => {
+    if (!selectedGymId) return;
+
+    const node = branchRefs.current[selectedGymId];
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [selectedGymId]);
+
   const selectedGym =
     gymLocations.find((gym) => gym.id === selectedGymId) || null;
 
-  const visibleMapGyms = filteredGyms.length ? filteredGyms : gymLocations;
+  const visibleMapGyms = filteredGyms;
 
   const defaultMapCenter = useMemo(() => {
     if (!gymLocations.length) return [14.5995, 120.9842];
@@ -486,154 +498,212 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <main className="relative mx-auto max-w-7xl px-4 pt-0 pb-14 sm:px-6 lg:px-8 lg:pt-44 lg:pb-20 space-y-24">
-        <section
-          id="locations"
-          data-reveal="locations"
-          ref={setSectionRef('locations')}
-          style={revealStyle('locations')}
-          className={`scroll-mt-28 rounded-[2rem] border border-slate-800 bg-slate-950 px-5 py-8 text-slate-100 sm:px-7 lg:px-8 transition-all transform-gpu ${revealClass('locations')}`}
+      <section
+        id="locations"
+        data-reveal="locations"
+        ref={setSectionRef('locations')}
+        className="w-full scroll-mt-28 bg-slate-50"
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className="mx-auto w-full max-w-7xl px-4 pt-16 sm:px-6 lg:px-8 lg:pt-24"
         >
-          <div className="mx-auto space-y-7">
-            <div className="text-center">
-              <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Locations</p>
-              <h2 className="mt-3 text-4xl font-black leading-tight text-slate-100 sm:text-5xl">
-                Find Your <span className="text-red-700">Muscle Factory Gym</span>
-              </h2>
-              
-              <p className="mt-3 text-lg text-slate-300">
-                Explore branch previews, select your preferred gym, and jump straight to its exact map location.
-              </p>
+          <div className="relative overflow-hidden rounded-[2rem] border border-zinc-800/80 bg-[#060608] shadow-[0_32px_90px_-30px_rgba(15,23,42,0.45)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-24 right-[-6%] h-[460px] w-[460px] rounded-full bg-red-600/[0.12] blur-[140px]"
+            />
+
+            <div className="relative border-b border-white/[0.08] px-6 pb-8 pt-10 sm:px-8 lg:px-10 lg:pb-10 lg:pt-12">
+              <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+                <div className="max-w-3xl">
+                  <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-red-400">
+                    <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75 motion-reduce:animate-none" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-500" />
+                    </span>
+                    LOCATIONS
+                  </p>
+                  <h2 className="mt-4 text-3xl font-extrabold leading-[1.1] tracking-tight text-white sm:text-4xl lg:text-[2.65rem] lg:text-balance">
+                    Find Your <span className="text-red-500">Muscle Factory</span> Gym
+                  </h2>
+                  <p className="mt-4 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+                    Explore every branch, select a location, and jump straight to its exact spot on the map.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
+                  <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-300">
+                    {filteredGyms.length} / {gymLocations.length} Branches
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGymQuery('');
+                      setSelectedGymId('');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-200 transition-colors duration-200 hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    Reset Map
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:items-start">
-              <div className="flex min-w-0 flex-col gap-4">
-                <div>
+            <div className="grid w-full grid-cols-1 lg:h-[620px] lg:grid-cols-[400px_1fr] xl:grid-cols-[430px_1fr]">
+              <div className="flex min-h-[340px] max-h-[460px] flex-col overflow-hidden border-b border-white/[0.08] bg-[#09090d]/95 backdrop-blur-xl lg:max-h-none lg:border-b-0 lg:border-r">
+                <div className="border-b border-white/[0.06] p-4">
                   <label htmlFor="gym-search" className="sr-only">
                     Search branches by name or address
                   </label>
-                  <input
-                    id="gym-search"
-                    type="text"
-                    value={gymQuery}
-                    onChange={(e) => setGymQuery(e.target.value)}
-                    placeholder="Search by branch name or address"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
-                  />
+                  <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 focus-within:border-red-500/60 focus-within:ring-2 focus-within:ring-red-500/20">
+                    <Search className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                    <input
+                      id="gym-search"
+                      type="text"
+                      value={gymQuery}
+                      onChange={(e) => setGymQuery(e.target.value)}
+                      placeholder="Search by branch name or address"
+                      className="w-full bg-transparent py-3 text-base text-white outline-none placeholder:text-zinc-500"
+                    />
+                    {gymQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setGymQuery('')}
+                        aria-label="Clear search"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors duration-200 hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
-                {filteredGyms.length === 0 ? (
-                  <p className="rounded-xl border border-red-100 bg-rose-50 px-4 py-3 text-center text-sm text-slate-600">
-                    No gyms matched your search.
-                  </p>
-                ) : (
-                  <ul
-                    aria-label="Gym branches"
-                    className="flex max-h-[22rem] flex-col gap-3 overflow-y-auto pr-1 lg:max-h-[34rem]"
-                  >
-                    {filteredGyms.map((gym) => {
-                      const active = gym.id === selectedGym?.id;
-                      return (
-                        <li key={gym.id}>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedGymId(gym.id)}
-                            aria-pressed={active}
-                            className={`flex w-full items-center gap-4 rounded-2xl border p-3 text-left transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
-                              active
-                                ? 'border-red-400 bg-white shadow-lg shadow-red-900/40'
-                                : 'border-slate-700 bg-white/95 hover:border-red-400'
-                            }`}
-                          >
-                            <img
-                              src={gym.image}
-                              alt=""
-                              className="h-16 w-16 shrink-0 rounded-xl object-cover"
-                              loading="lazy"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-base font-bold text-slate-900">{gym.name}</span>
-                              <span className="mt-1 block line-clamp-2 text-xs leading-relaxed text-slate-600">
-                                {gym.address}
-                              </span>
-                            </span>
-                            <span
-                              className={`shrink-0 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${
-                                active ? 'bg-red-700 text-white' : 'bg-slate-100 text-slate-500'
+                <div className="relative min-h-0 flex-1">
+                  {filteredGyms.length === 0 ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+                      <p className="text-sm font-medium text-zinc-300">
+                        No branches match &ldquo;{gymQuery.trim()}&rdquo;.
+                      </p>
+                      <p className="text-xs text-zinc-500">Try a different name, street, or city.</p>
+                      <button
+                        type="button"
+                        onClick={() => setGymQuery('')}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors duration-200 hover:bg-white/10"
+                      >
+                        Clear search
+                      </button>
+                    </div>
+                  ) : (
+                    <ul
+                      aria-label="Gym branches"
+                      className="locations-scroll h-full space-y-2 overflow-y-auto px-3 pb-12 pt-3"
+                    >
+                      {filteredGyms.map((gym) => {
+                        const active = gym.id === selectedGymId;
+                        return (
+                          <li key={gym.id}>
+                            <button
+                              type="button"
+                              ref={(node) => {
+                                if (node) branchRefs.current[gym.id] = node;
+                                else delete branchRefs.current[gym.id];
+                              }}
+                              onClick={() => setSelectedGymId(gym.id)}
+                              aria-pressed={active}
+                              className={`group relative flex w-full cursor-pointer items-center gap-3.5 rounded-xl border p-3 text-left transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/60 ${
+                                active
+                                  ? 'border-transparent bg-white/[0.02]'
+                                  : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.055]'
                               }`}
                             >
-                              {active ? 'Selected' : 'View'}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
+                              {active ? (
+                                <>
+                                  <motion.span
+                                    layoutId="activeBranchWash"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-0 rounded-xl border border-red-500/40 bg-red-500/[0.09]"
+                                  />
+                                  <motion.span
+                                    layoutId="activeBranchBar"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute left-1 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-full bg-red-500"
+                                  />
+                                </>
+                              ) : null}
+
+                              <img
+                                src={gym.image}
+                                alt=""
+                                loading="lazy"
+                                className="w-16 h-16 rounded-lg object-cover border border-white/10 shrink-0 group-hover:scale-105 transition-transform duration-300"
+                              />
+
+                              <span className="relative min-w-0 flex-1">
+                                <span className="block truncate text-sm font-semibold text-white">
+                                  {gym.name}
+                                </span>
+                                <span className="mt-1 block line-clamp-1 text-xs text-zinc-400">
+                                  {gym.address.trim()}
+                                </span>
+                              </span>
+
+                              <ArrowUpRight
+                                aria-hidden="true"
+                                className={`relative h-4 w-4 shrink-0 transition-colors duration-200 ${
+                                  active ? 'text-red-400' : 'text-zinc-500 group-hover:text-zinc-200'
+                                }`}
+                              />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#09090d] to-transparent"
+                  />
+                </div>
               </div>
 
-              <div className="rounded-3xl border border-slate-200 bg-white p-4 lg:sticky lg:top-24">
-                <div className="mb-3 px-2">
-                  {selectedGym ? (
-                    <>
-                      <h3 className="text-xl font-bold text-slate-900">{selectedGym.name}</h3>
-                      <p className="mt-1 text-sm text-slate-600">{selectedGym.address}</p>
-                    </>
-                  ) : (
-                    <>
-                      <h3 className="text-xl font-bold text-slate-900">Choose a gym branch</h3>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Pick a branch from the list to center the map on its exact location.
-                      </p>
-                    </>
-                  )}
-                </div>
-
-                <div className="h-[26rem] overflow-hidden rounded-2xl border border-slate-200 lg:h-[30rem]">
-                  {visibleSections.locations ? (
-                    <Suspense fallback={<div className="grid h-full place-items-center bg-slate-100 text-sm text-slate-500">Loading map…</div>}>
-                      <GymMap
-                        center={mapCenter}
-                        zoom={mapZoom}
-                        selectedGym={selectedGym}
-                        visibleGyms={visibleMapGyms}
-                        onSelectGym={setSelectedGymId}
-                      />
-                    </Suspense>
-                  ) : (
-                    <div className="grid h-full place-items-center bg-slate-100 text-sm text-slate-500">
-                      Map loads when you reach the locations.
+              <div className="relative h-[400px] w-full min-w-0 sm:h-[460px] lg:h-full">
+                <Suspense
+                  fallback={
+                    <div className="grid h-full w-full place-items-center bg-[#09090d]">
+                      <div className="flex flex-col items-center gap-3 text-zinc-500">
+                        <span
+                          aria-hidden="true"
+                          className="h-6 w-6 animate-spin rounded-full border-2 border-white/15 border-t-red-500 motion-reduce:animate-none"
+                        />
+                        <span className="text-xs font-medium uppercase tracking-[0.18em]">
+                          Loading map
+                        </span>
+                      </div>
                     </div>
-                  )}
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 px-2">
-                  {selectedGym ? (
-                    <>
-                      <p className="text-xs uppercase tracking-widest text-slate-500">
-                        Coordinates: {selectedGym.lat.toFixed(5)}, {selectedGym.lng.toFixed(5)}
-                      </p>
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${selectedGym.lat},${selectedGym.lng}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-all duration-300 hover:-translate-y-0.5 hover:border-red-400 hover:text-red-700"
-                      >
-                        Open in Maps
-                        <FaArrowRight className="text-[10px]" />
-                      </a>
-                    </>
-                  ) : (
-                    <p className="text-xs uppercase tracking-widest text-slate-500">
-                      No location selected yet.
-                    </p>
-                  )}
-                </div>
+                  }
+                >
+                  <GymMap
+                    center={mapCenter}
+                    zoom={mapZoom}
+                    selectedGym={selectedGym}
+                    visibleGyms={visibleMapGyms}
+                    onSelectGym={setSelectedGymId}
+                    onClearSelection={() => setSelectedGymId('')}
+                  />
+                </Suspense>
               </div>
             </div>
           </div>
-        </section>
+        </motion.div>
+      </section>
 
+      <main className="relative mx-auto max-w-7xl px-4 pb-14 pt-16 sm:px-6 lg:px-8 lg:pb-20 lg:pt-24 space-y-24">
         <section
           id="membership"
           data-reveal="membership"
