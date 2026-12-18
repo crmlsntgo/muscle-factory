@@ -831,3 +831,186 @@ body.theme-dark .calendar-icon-white::-webkit-calendar-picker-indicator {
     max-width: none;
   }
 }
+
+/* ==========================================================================
+   Locations List & Map Scoped Styles
+   ========================================================================== */
+
+.locations-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.locations-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.locations-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.locations-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.locations-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(239, 68, 68, 0.55);
+}
+
+.mf-marker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 9999px;
+  cursor: pointer;
+  transform: translateZ(0);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease;
+  will-change: transform;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mf-marker:focus-visible {
+  outline: 2px solid rgba(239, 68, 68, 0.9);
+  outline-offset: 3px;
+}
+
+.mf-marker-idle {
+  width: 12px;
+  height: 12px;
+  background-color: #18181b;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.mf-marker-idle:hover,
+.mf-marker-idle:focus-visible {
+  transform: scale(1.25);
+}
+
+.mf-marker-active {
+  width: 16px;
+  height: 16px;
+  background-color: #ef4444;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 24px rgba(239, 68, 68, 0.9);
+}
+
+.mf-marker-ping {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(239, 68, 68, 0.8);
+  pointer-events: none;
+  animation: mf-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes mf-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  70%,
+  100% {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-marker {
+    transition: none;
+  }
+
+  .mf-marker-idle:hover,
+  .mf-marker-idle:focus-visible {
+    transform: none;
+  }
+
+  .mf-marker-ping {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* Dark frosted glass MapLibre controls (scoped to the map container only) */
+.mf-map-container .maplibregl-ctrl-group {
+  background: rgba(12, 12, 17, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+}
+
+.mf-map-container .maplibregl-ctrl-group:not(:empty) {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.mf-map-container .maplibregl-ctrl-group button {
+  width: 34px;
+  height: 34px;
+  background-color: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  transition: background-color 150ms ease;
+}
+
+.mf-map-container .maplibregl-ctrl-group button + button {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mf-map-container .maplibregl-ctrl-group button:not(:disabled):hover,
+.mf-map-container .maplibregl-ctrl-group button:not(:disabled):active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.mf-map-container .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(1.15);
+  opacity: 0.9;
+  transition: opacity 150ms ease;
+}
+
+.mf-map-container .maplibregl-ctrl-group button:not(:disabled):hover .maplibregl-ctrl-icon,
+.mf-map-container .maplibregl-ctrl-group button:not(:disabled):active .maplibregl-ctrl-icon {
+  opacity: 1;
+}
+
+.mf-map-container .maplibregl-ctrl.maplibregl-ctrl-attrib,
+.mf-map-container .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: rgba(12, 12, 17, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.mf-map-container .maplibregl-ctrl-attrib a {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.mf-map-container .maplibregl-ctrl-attrib a:hover {
+  color: #ffffff;
+}
+
+.mf-map-container .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+  filter: invert(1) brightness(1.15);
+  opacity: 0.85;
+  transition: opacity 150ms ease;
+}
+
+.mf-map-container .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button:hover {
+  opacity: 1;
+}
