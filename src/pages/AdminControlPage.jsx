@@ -9,8 +9,8 @@ import {
   HiOutlineTrash,
   HiOutlineX,
 } from 'react-icons/hi';
-import { clearGymLogs, createNotification } from '../services/firestoreService';
-import { useLockdown } from '../context/LockdownContext';
+import { createNotification, getVoidableGymLogCount, voidGymLogs } from '../services/firestoreService';
+import { useLockdown } from '../context/useLockdown';
 import { LOCKDOWN_UNLOCK_PATH } from '../utils/lockdownConfig';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +22,7 @@ export default function AdminControlPage() {
   const [clearing, setClearing] = useState(false);
   const [clearLogsModalOpen, setClearLogsModalOpen] = useState(false);
   const [lastClearedCount, setLastClearedCount] = useState(null);
+  const [voidableLogCount, setVoidableLogCount] = useState(null);
   const [lockdownModalOpen, setLockdownModalOpen] = useState(false);
   const [lockdownPin, setLockdownPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -35,8 +36,15 @@ export default function AdminControlPage() {
     message: '',
   });
 
-  const handleOpenClearLogsModal = () => {
+  const handleOpenClearLogsModal = async () => {
     if (lockdownActive) return;
+    try {
+      setVoidableLogCount(await getVoidableGymLogCount());
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to count active gym logs');
+      return;
+    }
     setClearLogsModalOpen(true);
   };
 
@@ -48,19 +56,19 @@ export default function AdminControlPage() {
   const handleClearLogsConfirm = async () => {
     setClearing(true);
     try {
-      const cleared = await clearGymLogs();
-      setLastClearedCount(cleared);
+      const voided = await voidGymLogs();
+      setLastClearedCount(voided);
 
-      if (cleared === 0) {
+      if (voided === 0) {
         toast('No entries to clear');
       } else {
-        toast.success(`Cleared ${cleared} gym log ${cleared === 1 ? 'entry' : 'entries'}`);
+        toast.success(`Voided ${voided} gym log ${voided === 1 ? 'entry' : 'entries'}`);
       }
 
       setClearLogsModalOpen(false);
     } catch (err) {
       console.error(err);
-      toast.error('Failed to clear gym logs');
+      toast.error('Failed to void gym logs');
     } finally {
       setClearing(false);
     }
@@ -184,7 +192,7 @@ export default function AdminControlPage() {
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-semibold transition-colors"
           >
             <HiOutlineTrash size={18} />
-            {clearing ? 'Clearing...' : 'Clear Gym Logs'}
+            {clearing ? 'Voiding...' : 'Void All Gym Logs'}
           </button>
 
           <button
@@ -200,7 +208,7 @@ export default function AdminControlPage() {
 
         {lastClearedCount !== null && (
           <p className="text-sm text-slate-600">
-            Last clear operation removed <span className="font-semibold text-red-700">{lastClearedCount}</span>{' '}
+            Last bulk void operation affected <span className="font-semibold text-red-700">{lastClearedCount}</span>{' '}
             {lastClearedCount === 1 ? 'entry' : 'entries'}.
           </p>
         )}
@@ -266,11 +274,17 @@ export default function AdminControlPage() {
         isOpen={clearLogsModalOpen}
         onClose={handleCloseClearLogsModal}
         onConfirm={handleClearLogsConfirm}
-        title="Clear Gym Logs"
-        message="Clear all gym log entries for the next day? This action cannot be undone."
+        title="Void All Gym Logs"
+        message={
+          voidableLogCount === null
+            ? 'Void non-voided gym log entries? Records will be preserved for administrative review.'
+            : `Void ${voidableLogCount} non-voided gym log ${
+                voidableLogCount === 1 ? 'entry' : 'entries'
+              }? Existing voided records will remain unchanged.`
+        }
         loading={clearing}
-        confirmLabel="Clear Logs"
-        loadingLabel="Clearing..."
+        confirmLabel="Void Logs"
+        loadingLabel="Voiding..."
       />
 
       {lockdownModalOpen && (

@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 export default function ConfirmModal({
   isOpen,
   onClose,
@@ -8,26 +10,104 @@ export default function ConfirmModal({
   confirmLabel = 'Delete',
   loadingLabel = 'Deleting...',
 }) {
+  const modalRef = useRef(null);
+  const previouslyFocusedRef = useRef(null);
+  const firstFocusableRef = useRef(null);
+  const lastFocusableRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const modal = modalRef.current;
+    if (!modal) return;
+
+    previouslyFocusedRef.current = document.activeElement;
+
+    const focusableElements = modal.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    firstFocusableRef.current = focusableElements[0];
+    lastFocusableRef.current = focusableElements[focusableElements.length - 1];
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !loading) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        if (e.shiftKey) {
+          if (document.activeElement === firstFocusableRef.current) {
+            e.preventDefault();
+            lastFocusableRef.current?.focus();
+          }
+        } else {
+          if (document.activeElement === lastFocusableRef.current) {
+            e.preventDefault();
+            firstFocusableRef.current?.focus();
+          }
+        }
+      }
+    };
+
+    setTimeout(() => {
+      firstFocusableRef.current?.focus();
+    }, 0);
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, loading, onClose]);
+
+  useEffect(() => {
+    if (!isOpen && previouslyFocusedRef.current) {
+      previouslyFocusedRef.current.focus();
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
+  const isDestructive =
+    confirmLabel?.toLowerCase().includes('delete') ||
+    confirmLabel?.toLowerCase().includes('archive') ||
+    confirmLabel?.toLowerCase().includes('void') ||
+    confirmLabel?.toLowerCase().includes('clear');
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-red-900/20 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-white rounded-2xl p-6 max-w-md w-full mx-4 ring-1 ring-red-100 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-lg font-semibold mb-2">{title}</h3>
-        <p className="text-slate-600 text-sm mb-6">{message}</p>
-        
+    <div
+      ref={modalRef}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+      onClick={loading ? undefined : onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      aria-describedby="confirm-modal-message"
+    >
+      <div
+        className="card-base max-w-md w-full shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="confirm-modal-title" className="text-lg font-semibold text-text-primary mb-2">
+          {title}
+        </h3>
+        <p id="confirm-modal-message" className="text-text-secondary text-sm mb-6 leading-relaxed">
+          {message}
+        </p>
+
         <div className="flex gap-3">
           <button
+            type="button"
             onClick={onClose}
             disabled={loading}
-            className="flex-1 py-2.5 rounded-lg bg-rose-100 hover:bg-rose-200 disabled:opacity-50 text-slate-700 font-medium transition-colors"
+            className="btn-secondary flex-1"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             disabled={loading}
-            className="flex-1 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-medium transition-colors"
+            className={`${isDestructive ? 'btn-danger' : 'btn-primary'} flex-1`}
           >
             {loading ? loadingLabel : confirmLabel}
           </button>
@@ -36,6 +116,3 @@ export default function ConfirmModal({
     </div>
   );
 }
-
-
-

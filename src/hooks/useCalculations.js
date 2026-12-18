@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { calculateAll } from '../utils/calculators';
 
 const DEFAULT_CACHE_KEY = 'fitcalc_inputs';
@@ -31,13 +31,10 @@ export function useCalculations(options = {}) {
     }
   });
 
-  const [results, setResults] = useState(() => calculateAll(defaultInputs));
+  const results = useMemo(() => calculateAll(inputs), [inputs]);
 
   // Recalculate whenever inputs change
   useEffect(() => {
-    const r = calculateAll(inputs);
-    setResults(r);
-
     if (!persist || !cacheKey) return;
     localStorage.setItem(cacheKey, JSON.stringify(inputs));
   }, [inputs, cacheKey, persist]);

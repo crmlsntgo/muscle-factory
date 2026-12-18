@@ -1,41 +1,26 @@
 import { createElement, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useActiveUser } from '../../context/ActiveUserContext';
-import { useLockdown } from '../../context/LockdownContext';
-import { useTheme } from '../../context/ThemeContext';
+import { useActiveUser } from '../../context/useActiveUser';
+import { useLockdown } from '../../context/useLockdown';
+import { useTheme } from '../../context/useTheme';
 import { logoutUser } from '../../services/authService';
 import ConfirmModal from '../Common/ConfirmModal';
 import toast from 'react-hot-toast';
 import {
-  FaChartLine,
-  FaDumbbell,
-  FaCalculator,
-  FaUserCircle,
-  FaUtensils,
-  FaTachometerAlt,
-  FaSignOutAlt,
-  FaMoon,
-  FaSun,
   FaChevronRight,
-  FaIdCard,
+  FaMoon,
+  FaSignOutAlt,
+  FaSun,
+  FaUserCircle,
   FaUserShield,
-  FaClipboardCheck,
 } from 'react-icons/fa';
-
-const memberLinks = [
-  { to: '/dashboard', label: 'Dashboard', icon: FaTachometerAlt },
-  { to: '/calculator', label: 'Calculator', icon: FaCalculator },
-  { to: '/progress', label: 'Progress', icon: FaChartLine },
-  { to: '/nutrition', label: 'Nutrition', icon: FaDumbbell },
-  { to: '/food-log', label: 'Food Log', icon: FaUtensils },
-];
-
-const adminLinks = [
-  { to: '/client', label: 'Client', icon: FaUserCircle },
-  { to: '/memberships', label: 'Memberships', icon: FaIdCard },
-  { to: '/gym-logs', label: 'Gym Logs', icon: FaClipboardCheck },
-];
+import { MdMenu, MdMenuOpen } from 'react-icons/md';
+import {
+  MEMBER_NAV_LINKS,
+  getVisibleAdminLinks,
+  isRouteDisabledDuringLockdown,
+} from '../../utils/navigation';
 
 export default function Sidebar() {
   const { user, isAdmin, isSuperAdmin, role, accountName } = useAuth();
@@ -44,9 +29,26 @@ export default function Sidebar() {
   const { activeUserData, clearActiveUser } = useActiveUser();
   const location = useLocation();
   const navigate = useNavigate();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
+
+const [menuOpen, setMenuOpen] = useState(false);
+const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+const [loggingOut, setLoggingOut] = useState(false);
+const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('sidebarCollapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sidebarCollapsed', String(collapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [collapsed]);
+
   const profileButtonRef = useRef(null);
   const menuRef = useRef(null);
 
@@ -57,24 +59,17 @@ export default function Sidebar() {
     user?.email?.split('@')?.[0] ||
     'Account';
 
-  const currentRoleLabel = role === 'super-admin' ? 'Super Admin' : role === 'admin' ? 'Admin' : 'User';
+  const currentRoleLabel =
+    role === 'super-admin' ? 'Super Admin' : role === 'admin' ? 'Admin' : 'User';
 
-  const visibleAdminLinks = isSuperAdmin
-    ? [...adminLinks, { to: '/admin-users', label: 'Admin Users', icon: FaUserShield }]
-    : adminLinks;
-
-  const isDark = theme === 'dark';
+  const visibleAdminLinks = getVisibleAdminLinks(isSuperAdmin);
 
   const linkClass = (isActive) =>
-    `whitespace-nowrap px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+    `flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
       isActive
-        ? 'bg-red-700 text-white'
-        : isDark
-          ? 'text-slate-200 hover:bg-slate-800 hover:text-red-300'
-          : 'text-slate-700 hover:bg-rose-50 hover:text-red-800'
+        ? 'bg-accent text-accent-contrast shadow-xs'
+        : 'text-text-secondary hover:bg-surface-subtle hover:text-text-primary'
     }`;
-
-  const isLinkDisabled = (to) => lockdownActive && to !== '/gym-logs';
 
   useEffect(() => {
     setMenuOpen(false);
@@ -100,21 +95,12 @@ export default function Sidebar() {
 
     document.addEventListener('mousedown', handleOutsideClick);
     document.addEventListener('keydown', handleEscape);
+
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [menuOpen]);
-
-  const handleLogoutClick = () => {
-    setMenuOpen(false);
-    setLogoutModalOpen(true);
-  };
-
-  const handleLogoutCancel = () => {
-    if (loggingOut) return;
-    setLogoutModalOpen(false);
-  };
 
   const handleLogoutConfirm = async () => {
     setLoggingOut(true);
@@ -134,193 +120,226 @@ export default function Sidebar() {
   if (!user) return null;
 
   return (
-    <aside
-      className={`hidden md:block md:w-64 md:shrink-0 md:border-r md:sticky md:top-0 md:h-full md:relative md:z-[180] ${
-        isDark ? 'border-slate-700 bg-slate-950/95' : 'border-red-100 bg-white/90'
-      }`}
-    >
-      <div className="h-full flex flex-col px-4 py-4 md:py-6">
-        <div className="md:sticky md:top-4 space-y-4">
-          <div>
-            <p className={`text-xs font-semibold uppercase tracking-wide mb-3 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Navigation
-            </p>
-            <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-              {memberLinks.map(({ to, label, icon }) => {
+    <aside className={`hidden md:flex ${collapsed ? 'md:w-16' : 'md:w-64'} md:shrink-0 md:flex-col md:border-r md:border-border-subtle md:bg-surface md:sticky md:top-16 md:h-[calc(100vh-4rem)] md:z-30 transition-all duration-200`}>
+      <div className={`flex flex-1 flex-col overflow-y-auto ${collapsed ? 'px-2' : 'px-4'} py-5 space-y-6`}>
+        {/* Member Navigation */}
+        <section>
+<div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between'} px-1 mb-2`}>
+            {!collapsed && (
+              <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                Member Hub
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setCollapsed((prev) => !prev)}
+              className={`p-1 rounded-md text-text-muted hover:bg-surface-subtle hover:text-text-primary transition-colors ${collapsed ? '' : 'ml-auto'}`}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {collapsed ? <MdMenu className="text-lg" /> : <MdMenuOpen className="text-lg" />}
+            </button>
+          </div>
+          <nav className="space-y-1">
+            {MEMBER_NAV_LINKS.map(({ to, label, icon }) => {
+              const isActive = location.pathname === to;
+              const disabled = isRouteDisabledDuringLockdown(to, lockdownActive);
+
+              if (disabled) {
+                return (
+                  <span
+                    key={to}
+                    className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5'} px-3 py-2.5 rounded-lg text-sm font-medium text-text-muted opacity-45 cursor-not-allowed select-none`}
+                    title={collapsed ? label : undefined}
+                  >
+                    {createElement(icon, { className: 'text-sm shrink-0' })}
+                    {!collapsed && <span>{label}</span>}
+                  </span>
+                );
+              }
+
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  className={`${linkClass(isActive)} ${collapsed ? 'justify-center' : ''}`}
+                  title={collapsed ? label : undefined}
+                >
+                  {createElement(icon, { className: 'text-sm shrink-0' })}
+                  {!collapsed && <span>{label}</span>}
+                </Link>
+              );
+            })}
+          </nav>
+        </section>
+
+        {/* Admin Navigation */}
+        {isAdmin && (
+          <section>
+            {!collapsed && (
+              <p className="px-3 mb-2 text-xs font-semibold uppercase tracking-wider text-text-muted">
+                Administration
+              </p>
+            )}
+            <nav className="space-y-1">
+              {visibleAdminLinks.map(({ to, label, icon }) => {
                 const isActive = location.pathname === to;
-                const disabled = isLinkDisabled(to);
+                const disabled = isRouteDisabledDuringLockdown(to, lockdownActive);
 
                 if (disabled) {
                   return (
-                    <span key={to} className={`${linkClass(false)} opacity-45 cursor-not-allowed pointer-events-none`}>
-                      <span className="inline-flex items-center gap-2">
-                        {createElement(icon, { className: 'text-xs' })}
-                        <span>{label}</span>
-                      </span>
+                    <span
+                      key={to}
+                      className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5'} px-3 py-2.5 rounded-lg text-sm font-medium text-text-muted opacity-45 cursor-not-allowed select-none`}
+                      title={collapsed ? label : undefined}
+                    >
+                      {createElement(icon, { className: 'text-sm shrink-0' })}
+                      {!collapsed && <span>{label}</span>}
                     </span>
                   );
                 }
 
                 return (
-                  <Link key={to} to={to} className={linkClass(isActive)}>
-                    <span className="inline-flex items-center gap-2">
-                      {createElement(icon, { className: 'text-xs' })}
-                      <span>{label}</span>
-                    </span>
+                  <Link
+                    key={to}
+                    to={to}
+                    className={`${linkClass(isActive)} ${collapsed ? 'justify-center' : ''}`}
+                    title={collapsed ? label : undefined}
+                  >
+                    {createElement(icon, { className: 'text-sm shrink-0' })}
+                    {!collapsed && <span>{label}</span>}
                   </Link>
                 );
               })}
             </nav>
-          </div>
-
-          {isAdmin && (
-            <div>
-              <p className={`text-xs font-semibold uppercase tracking-wide mb-3 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Administration
-              </p>
-              <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-                {visibleAdminLinks.map(({ to, label, icon }) => {
-                  const isActive = location.pathname === to;
-                  const disabled = isLinkDisabled(to);
-
-                  if (disabled) {
-                    return (
-                      <span key={to} className={`${linkClass(false)} opacity-45 cursor-not-allowed pointer-events-none`}>
-                        <span className="inline-flex items-center gap-2">
-                          {createElement(icon, { className: 'text-xs' })}
-                          <span>{label}</span>
-                        </span>
-                      </span>
-                    );
-                  }
-
-                  return (
-                    <Link key={to} to={to} className={linkClass(isActive)}>
-                      <span className="inline-flex items-center gap-2">
-                        {createElement(icon, { className: 'text-xs' })}
-                        <span>{label}</span>
-                      </span>
-                    </Link>
-                  );
-                })}
-              </nav>
-            </div>
-          )}
-        </div>
-
-        <div
-          className={`relative mt-4 pt-4 md:mt-auto md:sticky md:bottom-4 border-t ${
-            isDark ? 'border-slate-700 bg-slate-950/95' : 'border-red-100 bg-white/95'
-          }`}
-        >
-          <button
-            ref={profileButtonRef}
-            onClick={() => setMenuOpen((prev) => !prev)}
-            className={`w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors ${
-              isDark
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-100'
-                : 'bg-rose-100/90 hover:bg-rose-50 text-slate-900'
-            }`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <FaUserCircle className="text-lg text-rose-600 shrink-0" />
-                <span className="min-w-0">
-                  <span className={`block text-sm font-medium truncate ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>{currentUserName}</span>
-                  <span className={`block text-[11px] uppercase tracking-wide ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>{currentRoleLabel}</span>
-                </span>
-            </span>
-            <FaChevronRight className={`text-xs transition-transform ${isDark ? 'text-slate-300' : 'text-slate-600'} ${menuOpen ? 'rotate-90' : ''}`} />
-          </button>
-
-          {menuOpen && (
-            <div
-              ref={menuRef}
-              className={`absolute left-0 right-0 bottom-full mb-2 z-[9999] md:left-full md:right-auto md:bottom-0 md:mb-0 md:ml-2 w-auto md:w-56 rounded-xl border p-2 shadow-2xl ${
-                isDark ? 'border-slate-700 bg-slate-900' : 'border-red-200 bg-white'
-              }`}
-              role="menu"
-            >
-              <button
-                onClick={toggleTheme}
-                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                  isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-slate-800 hover:bg-rose-50'
-                }`}
-                role="menuitem"
-              >
-                {theme === 'dark' ? <FaSun className="text-amber-500" /> : <FaMoon className="text-indigo-600" />}
-                Theme: {theme === 'dark' ? 'Dark' : 'Light'}
-              </button>
-
-              {lockdownActive ? (
-                <div className={`mt-2 px-3 py-2 text-xs rounded-lg ${isDark ? 'text-red-200 bg-red-900/40' : 'text-red-700 bg-red-100'}`}>
-                  Lockdown active. Profile and account controls are disabled.
-                </div>
-              ) : (
-                <>
-                  <button
-                    onClick={() => navigate('/profile')}
-                    className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                      isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-slate-800 hover:bg-rose-50'
-                    }`}
-                    role="menuitem"
-                  >
-                    <FaUserCircle className="text-rose-600" />
-                    Profile
-                  </button>
-                  {isAdmin && (
-                    <button
-                      onClick={() => navigate('/admin-control')}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                        isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-slate-800 hover:bg-rose-50'
-                      }`}
-                      role="menuitem"
-                    >
-                      <FaUserShield className="text-red-700" />
-                      Admin Control
-                    </button>
-                  )}
-                  {isSuperAdmin && (
-                    <button
-                      onClick={() => navigate('/admin-users')}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                        isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-slate-800 hover:bg-rose-50'
-                      }`}
-                      role="menuitem"
-                    >
-                      <FaUserShield className="text-red-700" />
-                      Admin Users
-                    </button>
-                  )}
-                  <button
-                    onClick={handleLogoutClick}
-                    className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-                      isDark ? 'text-red-300 hover:bg-red-900/40' : 'text-red-700 hover:bg-red-100'
-                    }`}
-                    role="menuitem"
-                  >
-                    <FaSignOutAlt className="text-red-600" />
-                    Logout
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+          </section>
+        )}
       </div>
+
+      {/* User Card & Menu */}
+      <div className="relative border-t border-border-subtle p-3 bg-surface">
+        <button
+          ref={profileButtonRef}
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          className={`flex w-full items-center ${collapsed ? 'justify-center' : 'justify-between'} rounded-xl bg-surface-subtle hover:bg-surface-muted px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+        >
+          <span className={`flex items-center ${collapsed ? '' : 'gap-2.5 min-w-0'}`}>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-subtle text-accent shrink-0">
+              <FaUserCircle className="text-lg" />
+            </span>
+            {!collapsed && (
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold truncate text-text-primary leading-tight">
+                  {currentUserName}
+                </span>
+                <span className="block text-[11px] font-medium uppercase tracking-wider text-text-muted leading-tight">
+                  {currentRoleLabel}
+                </span>
+              </span>
+            )}
+          </span>
+          {!collapsed && (
+            <FaChevronRight
+              className={`text-xs text-text-muted transition-transform duration-200 ${
+                menuOpen ? 'rotate-90' : ''
+              }`}
+            />
+          )}
+        </button>
+
+        {/* Popover User Menu */}
+        {menuOpen && (
+          <div
+            ref={menuRef}
+            className="card-base absolute bottom-full left-3 right-3 mb-2 z-[9999] md:left-full md:right-auto md:bottom-2 md:mb-0 md:ml-3 w-auto md:w-56 p-1.5 shadow-2xl border border-border-default bg-surface"
+            role="menu"
+          >
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+              role="menuitem"
+            >
+              {theme === 'dark' ? (
+                <FaSun className="text-amber-500 shrink-0" />
+              ) : (
+                <FaMoon className="text-indigo-600 shrink-0" />
+              )}
+              <span>Theme: {theme === 'dark' ? 'Dark' : 'Light'}</span>
+            </button>
+
+            {lockdownActive ? (
+              <div className="mt-1 px-3 py-2 text-xs rounded-lg text-danger bg-danger-subtle border border-danger-border">
+                Lockdown active. Account controls disabled.
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/profile')}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                  role="menuitem"
+                >
+                  <FaUserCircle className="text-accent shrink-0" />
+                  <span>Profile</span>
+                </button>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/admin-control')}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                    role="menuitem"
+                  >
+                    <FaUserShield className="text-accent shrink-0" />
+                    <span>Admin Control</span>
+                  </button>
+                )}
+
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/admin-users')}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                    role="menuitem"
+                  >
+                    <FaUserShield className="text-accent shrink-0" />
+                    <span>Admin Users</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-border-subtle" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setLogoutModalOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-danger hover:bg-danger-subtle transition-colors text-left font-medium"
+                  role="menuitem"
+                >
+                  <FaSignOutAlt className="shrink-0" />
+                  <span>Log Out</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <ConfirmModal
         isOpen={logoutModalOpen}
-        onClose={handleLogoutCancel}
+        onClose={() => setLogoutModalOpen(false)}
         onConfirm={handleLogoutConfirm}
         title="Confirm Logout"
         message="Are you sure you want to log out?"
         loading={loggingOut}
-        confirmLabel="Confirm"
-        loadingLabel="Confirming..."
+        confirmLabel="Log Out"
+        loadingLabel="Logging out..."
       />
     </aside>
   );
 }
-
-

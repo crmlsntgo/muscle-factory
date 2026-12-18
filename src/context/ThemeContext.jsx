@@ -1,9 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
+import { ThemeContext } from './themeContextValue';
 
 const THEME_STORAGE_KEY = 'mf_theme_mode';
-
-const ThemeContext = createContext(null);
 
 const getStoredTheme = () => {
   if (typeof window === 'undefined') return 'light';
@@ -34,28 +33,26 @@ const applyThemeToDom = (theme) => {
   root.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
 };
 
-export const useTheme = () => useContext(ThemeContext);
-
 export function ThemeProvider({ children }) {
   const { user, loading } = useAuth();
   const [theme, setTheme] = useState(getStoredTheme);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || loading) return;
+    if (typeof window === 'undefined' || loading) return undefined;
 
-    if (!user) {
-      if (theme !== 'light') {
-        setTheme('light');
+    const frameId = window.requestAnimationFrame(() => {
+      if (!user) {
+        if (theme !== 'light') setTheme('light');
+        localStorage.removeItem(THEME_STORAGE_KEY);
+        return;
       }
-      localStorage.removeItem(THEME_STORAGE_KEY);
-      return;
-    }
 
-    const savedTheme = getStoredTheme();
-    if (savedTheme !== theme) {
-      setTheme(savedTheme);
-    }
-  }, [user, loading]);
+      const savedTheme = getStoredTheme();
+      if (savedTheme !== theme) setTheme(savedTheme);
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [user, loading, theme]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

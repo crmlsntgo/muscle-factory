@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 import toast from 'react-hot-toast';
 import { HiOutlineEye, HiOutlineEyeOff, HiOutlineLockClosed } from 'react-icons/hi';
-import { useLockdown } from '../context/LockdownContext';
+import { useLockdown } from '../context/useLockdown';
 import { useAuth } from '../context/AuthContext';
 
 export default function LockdownUnlockPage() {
