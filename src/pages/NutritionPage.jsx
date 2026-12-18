@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import {
   saveNutritionLog,
   getNutritionLogs,
@@ -962,6 +962,5 @@ export default function NutritionPage() {
     </div>
   );
 }
-
 
 

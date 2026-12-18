@@ -1,9 +1,8 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { useState } from 'react';
+import { LockdownContext } from './lockdownContextValue';
 
 const LOCKDOWN_ACTIVE_KEY = 'mf_lockdown_active';
 const LOCKDOWN_PIN_KEY = 'mf_lockdown_pin';
-
-const LockdownContext = createContext(null);
 
 const getInitialState = () => {
   if (typeof window === 'undefined') {
@@ -21,8 +20,6 @@ const getInitialState = () => {
 
   return { active, pin };
 };
-
-export const useLockdown = () => useContext(LockdownContext);
 
 export function LockdownProvider({ children }) {
   const initial = getInitialState();
@@ -54,15 +51,12 @@ export function LockdownProvider({ children }) {
     return true;
   };
 
-  const value = useMemo(
-    () => ({
-      lockdownActive,
-      activateLockdown,
-      deactivateLockdown,
-      unlockWithPin,
-    }),
-    [lockdownActive, lockdownPin]
-  );
+  const value = {
+    lockdownActive,
+    activateLockdown,
+    deactivateLockdown,
+    unlockWithPin,
+  };
 
   return <LockdownContext.Provider value={value}>{children}</LockdownContext.Provider>;
 }

@@ -19,7 +19,6 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
 
   useEffect(() => {
     if (!hideOnScroll) {
-      setIsVisible(true);
       return;
     }
 
@@ -55,10 +54,6 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
       document.body.style.overflow = previousOverflow;
     };
   }, [mobileMenuOpen]);
-
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [location.pathname]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -113,7 +108,7 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
             <Link to="/" onClick={handleLogoClick} className="inline-flex items-center">
               <img
                 src={landingLogo}
-                alt="Mutant Factory"
+                alt="Muscle Factory"
                 className="h-14 w-auto translate-y-2 md:h-24 md:translate-y-1 drop-shadow-[0_10px_18px_rgba(15,23,42,0.35)]"
               />
             </Link>

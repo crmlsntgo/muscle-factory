@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import { getFoodLogs, saveFoodLog, deleteFoodLog, getCustomFoods, createCustomFood, updateCustomFood, deleteCustomFood } from '../services/firestoreService';
 import { FOOD_DATABASE, FOOD_CATEGORIES } from '../utils/foodDatabase';
 import { formatNumber, todayString } from '../utils/formatters';
@@ -845,6 +845,5 @@ export default function FoodLogPage() {
     </div>
   );
 }
-
 
 

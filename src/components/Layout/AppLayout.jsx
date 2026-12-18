@@ -1,7 +1,8 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Sidebar from './Sidebar';
-import { useLockdown } from '../../context/LockdownContext';
+import ActiveClientBanner from './ActiveClientBanner';
+import { useLockdown } from '../../context/useLockdown';
 import { LOCKDOWN_UNLOCK_PATH } from '../../utils/lockdownConfig';
 
 export default function AppLayout() {
@@ -14,8 +15,9 @@ export default function AppLayout() {
     location.pathname !== LOCKDOWN_UNLOCK_PATH;
 
   return (
-    <div className="flex flex-col h-screen bg-rose-50 text-slate-900 overflow-hidden relative">
+    <div className="flex flex-col h-screen bg-canvas text-text-primary overflow-hidden relative">
       <Navbar />
+      <ActiveClientBanner />
       <div className="flex flex-1 min-h-0 flex-col md:flex-row">
         <Sidebar />
         <main
@@ -31,4 +33,3 @@ export default function AppLayout() {
     </div>
   );
 }
-

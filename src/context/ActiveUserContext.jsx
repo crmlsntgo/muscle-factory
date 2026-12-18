@@ -1,8 +1,5 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-
-const ActiveUserContext = createContext(null);
-
-export const useActiveUser = () => useContext(ActiveUserContext);
+import { useState } from 'react';
+import { ActiveUserContext } from './activeUserContextValue';
 
 export function ActiveUserProvider({ children }) {
   const [activeUserId, setActiveUserId] = useState(() => {

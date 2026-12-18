@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import { useCalculations } from '../hooks/useCalculations';
 import {
   getClient,
@@ -15,6 +15,7 @@ import {
 import { formatNumber } from '../utils/formatters';
 import { GOAL_PRESETS } from '../utils/constants';
 import { OBSERVABILITY_SETTINGS } from '../utils/observabilitySettings';
+import { isMembershipExpiringSoon } from '../utils/membership';
 import { FaUserPlus } from 'react-icons/fa';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import {
@@ -49,26 +50,14 @@ const parseLogDate = (value) => {
   return parsed;
 };
 
-const getDaysUntil = (dateString) => {
-  if (!dateString) return null;
-
-  const expiry = new Date(dateString);
-  if (Number.isNaN(expiry.getTime())) return null;
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  expiry.setHours(0, 0, 0, 0);
-
-  return Math.ceil((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-};
-
-function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
+function StatCard({ icon, label, value, sub, color = 'indigo' }) {
+  const IconComponent = icon;
   const ring = { indigo: 'ring-red-200', cyan: 'ring-rose-200', amber: 'ring-red-200', emerald: 'ring-red-200' };
   const text = { indigo: 'text-red-700', cyan: 'text-rose-600', amber: 'text-red-600', emerald: 'text-red-600' };
   return (
     <div className={`bg-white rounded-2xl p-5 ring-1 ${ring[color]}`}>
       <div className="flex items-center gap-3 mb-2">
-        <Icon className={`text-2xl ${text[color]}`} />
+        <IconComponent className={`text-2xl ${text[color]}`} />
         <span className="text-slate-600 text-sm">{label}</span>
       </div>
       <p className="text-2xl font-bold">{value}</p>
@@ -194,6 +183,7 @@ export default function DashboardPage() {
 
         const gymRowsWithDate = rows
           .map((row) => ({ ...row, parsedDate: parseLogDate(row.date) }))
+          .filter((row) => row.status !== 'void')
           .filter((row) => !!row.parsedDate);
 
         const weeklyRows = gymRowsWithDate.filter(
@@ -275,8 +265,7 @@ export default function DashboardPage() {
         const weekDelta = weeklyRows.length - previousWeeklyRows.length;
         const weekTrend = weekDelta > 0 ? 'up' : weekDelta < 0 ? 'down' : 'flat';
         const expiringMemberships = memberships.filter((record) => {
-          const daysLeft = getDaysUntil(record.expirationDate);
-          return daysLeft != null && daysLeft >= 0 && daysLeft <= 3;
+          return isMembershipExpiringSoon(record);
         }).length;
 
         if (!cancelled) {
@@ -329,10 +318,10 @@ export default function DashboardPage() {
     approvalRate >= 80 ? 'text-emerald-700' : approvalRate >= 50 ? 'text-amber-700' : 'text-red-700';
   const trendTone =
     quickStats.weekTrend === 'up'
-      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      ? 'text-success bg-success-subtle border-success-border'
       : quickStats.weekTrend === 'down'
-        ? 'text-red-700 bg-red-50 border-red-200'
-        : 'text-slate-700 bg-slate-100 border-slate-200';
+        ? 'text-danger bg-danger-subtle border-danger-border'
+        : 'text-text-secondary bg-surface-subtle border-border-subtle';
   const trendLabel =
     quickStats.weekTrend === 'up'
       ? `+${quickStats.weekDelta} vs last week`
@@ -651,6 +640,3 @@ export default function DashboardPage() {
     </div>
   );
 }
-
-
-

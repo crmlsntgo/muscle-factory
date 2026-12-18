@@ -64,55 +64,65 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen bg-white text-slate-900">
+    <div className="auth-page">
       <MarketingNavbar />
 
-      <div className="min-h-screen flex items-start justify-center px-4 pt-40 pb-10">
-        <div className="w-full max-w-md">
-          <div className="text-center mb-8">
-            <FaDumbbell className="mx-auto text-red-700 text-5xl mb-3" />
-            <h1 className="text-3xl font-bold text-slate-900">
-              Create Your <span className="text-red-700">Mutant</span> Account
-            </h1>
-            <p className="text-slate-600 mt-1">Start your fitness journey</p>
+      <div className="auth-layout">
+        <section className="auth-brand-panel" aria-label="Muscle Factory introduction">
+          <div className="auth-kicker">Your next chapter</div>
+          <h1>Make <span>progress</span> impossible to ignore.</h1>
+          <p>Set your baseline, build your rhythm, and watch the work compound. Muscle Factory keeps the important numbers close.</p>
+          <div className="auth-benefits">
+            <div className="auth-benefit"><span className="auth-benefit-icon"><FaDumbbell /></span> A plan built around your goals</div>
+            <div className="auth-benefit"><span className="auth-benefit-icon">✦</span> Nutrition and training in one view</div>
+            <div className="auth-benefit"><span className="auth-benefit-icon">↗</span> Momentum you can measure</div>
           </div>
+        </section>
 
-          <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-8 shadow-xl border border-red-100 space-y-5">
+        <div className="auth-form-wrap">
+          <div className="auth-form-header">
+            <h2>Create your account</h2>
+            <p>Start building a routine that lasts.</p>
+          </div>
+          <form onSubmit={handleSubmit} className="auth-form space-y-5">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Name</label>
+              <label htmlFor="register-name">Name</label>
               <input
+                id="register-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-4 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
-                placeholder="Name"
+                className="auth-input"
+                placeholder="Your name"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
+              <label htmlFor="register-email">Email</label>
               <input
+                id="register-email"
                 type="email"
                 value={email}
                 onChange={(e) => handleEmailChange(e.target.value)}
-                className={`w-full px-4 py-3 rounded-lg bg-white border text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:border-red-500 ${
+                className={`auth-input ${
                   emailError ? 'border-red-500 focus:ring-red-300' : 'border-slate-300 focus:ring-red-300'
                 }`}
-                placeholder="Email Address"
+                placeholder="you@example.com"
                 required
               />
-              {emailError && <p className="mt-1 text-xs text-red-500">{emailError}</p>}
+              {emailError && <p className="mt-1 text-xs text-red-400">{emailError}</p>}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+              <label htmlFor="register-password">Password</label>
               <div className="relative">
                 <input
+                  id="register-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 pr-12 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
+                  className="auth-input pr-12"
                   placeholder="••••••••"
                   required
                 />
@@ -128,13 +138,14 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Confirm Password</label>
+              <label htmlFor="register-confirm-password">Confirm password</label>
               <div className="relative">
                 <input
+                  id="register-confirm-password"
                   type={showConfirmPassword ? 'text' : 'password'}
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
-                  className="w-full px-4 pr-12 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
+                  className="auth-input pr-12"
                   placeholder="••••••••"
                   required
                 />
@@ -149,22 +160,21 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2.5">
-              <label className="flex items-start gap-3 text-sm text-slate-700">
+            <div className="auth-legal px-3 py-2.5">
+              <label className="auth-legal-check">
                 <input
                   type="checkbox"
                   checked={acceptedLegal}
                   onChange={(e) => setAcceptedLegal(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-700 focus:ring-red-400"
                   required
                 />
                 <span>
                   I understand and agree to the{' '}
-                  <Link to="/legal/terms-and-privacy" className="text-red-700 hover:underline">
+                  <Link to="/legal/terms-and-privacy">
                     Terms of Use
                   </Link>{' '}
                   and{' '}
-                  <Link to="/legal/terms-and-privacy" className="text-red-700 hover:underline">
+                  <Link to="/legal/terms-and-privacy">
                     Privacy Policy
                   </Link>
                   .
@@ -175,16 +185,16 @@ export default function RegisterPage() {
             <button
               type="submit"
               disabled={loading || !acceptedLegal}
-              className="w-full py-3 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-semibold transition-colors"
+              className="auth-submit"
             >
               {loading ? 'Creating account…' : 'Create Account'}
             </button>
 
             
 
-            <p className="text-center text-slate-600 text-sm">
+            <p className="auth-form-footer">
               Already have an account?{' '}
-              <Link to="/login" className="text-red-700 hover:underline">
+              <Link to="/login" className="auth-link">
                 Sign in
               </Link>
             </p>

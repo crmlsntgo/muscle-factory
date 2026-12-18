@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import { getUserClient, updateUserClient } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { validateClientInputs } from '../utils/validators';
@@ -309,5 +309,4 @@ export default function ProfilePage() {
     </div>
   );
 }
-
 

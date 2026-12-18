@@ -1,9 +1,11 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ActiveUserProvider } from './context/ActiveUserContext';
-import { LockdownProvider, useLockdown } from './context/LockdownContext';
+import { LockdownProvider } from './context/LockdownContext';
+import { useLockdown } from './context/useLockdown';
 import { useAuth } from './context/AuthContext';
-import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { useTheme } from './context/useTheme';
 import { Toaster } from 'react-hot-toast';
 
 import AppLayout from './components/Layout/AppLayout';
@@ -44,14 +46,14 @@ function AppToaster() {
     <Toaster
       position="top-right"
       containerStyle={{
-        top: isMarketingRoute ? '7rem' : '4.5rem',
+        top: isMarketingRoute ? 'clamp(5.5rem, 8vw, 7rem)' : '4.5rem',
         right: '1rem',
         zIndex: 110,
       }}
       toastOptions={{
         style: isDark
-          ? { background: '#111827', color: '#f8fafc', border: '1px solid #334155' }
-          : { background: '#ffffff', color: '#7f1d1d', border: '1px solid #fecdd3' },
+          ? { background: '#111827', color: '#f8fafc', border: '1px solid #334155', boxShadow: '0 4px 12px -2px rgba(0, 0, 0, 0.4)' }
+          : { background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px -2px rgba(0, 0, 0, 0.08)' },
       }}
     />
   );

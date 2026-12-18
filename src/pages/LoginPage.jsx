@@ -163,41 +163,50 @@ export default function LoginPage() {
   const googleButtonDisabled = loading || googleLoading || resetting;
 
   return (
-    <div className="min-h-screen bg-white text-slate-900">
+    <div className="auth-page">
       <MarketingNavbar />
 
-      <div className="min-h-screen flex items-start justify-center px-4 pt-40 pb-10">
-        <div className="w-full max-w-md">
-          <div className="text-center mb-8">
-            <FaDumbbell className="mx-auto text-red-700 text-5xl mb-3" />
-            <h1 className="text-3xl font-bold text-slate-900">
-              Welcome to <span className="text-red-700">Mutant</span>s Gym
-            </h1>
-            <p className="text-slate-600 mt-1">Sign in to continue your training journey</p>
+      <div className="auth-layout">
+        <section className="auth-brand-panel" aria-label="Muscle Factory introduction">
+          <div className="auth-kicker">Train with intent</div>
+          <h1>Build the <span>stronger</span> version of you.</h1>
+          <p>One focused place for your workouts, nutrition, and progress. Your next level starts with showing up.</p>
+          <div className="auth-benefits">
+            <div className="auth-benefit"><span className="auth-benefit-icon"><FaDumbbell /></span> Track every session with clarity</div>
+            <div className="auth-benefit"><span className="auth-benefit-icon">✦</span> Turn consistency into visible progress</div>
+            <div className="auth-benefit"><span className="auth-benefit-icon">↗</span> Keep your goals moving forward</div>
           </div>
+        </section>
 
-          <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-8 shadow-xl border border-red-100 space-y-5">
+        <div className="auth-form-wrap">
+          <div className="auth-form-header">
+            <h2>Welcome back</h2>
+            <p>Sign in to continue your Muscle Factory journey.</p>
+          </div>
+          <form onSubmit={handleSubmit} className="auth-form space-y-5">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
+              <label htmlFor="login-identifier">Email</label>
               <input
+                id="login-identifier"
                 type="text"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 autoComplete="username"
-                className="w-full px-4 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
-                placeholder="Email Address"
+                className="auth-input"
+                placeholder="you@example.com"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+              <label htmlFor="login-password">Password</label>
               <div className="relative">
                 <input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 pr-12 py-3 rounded-lg bg-white border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-500"
+                  className="auth-input pr-12"
                   placeholder="••••••••"
                   required
                 />
@@ -217,7 +226,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={handleForgotPassword}
                 disabled={resetting}
-                className="text-sm text-red-700 hover:underline disabled:opacity-50"
+                className="auth-link text-sm disabled:opacity-50"
               >
                 {resetting ? 'Sending reset email...' : 'Forgot password?'}
               </button>
@@ -227,25 +236,18 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading || googleLoading}
-                className="w-full py-3 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-semibold transition-colors"
+                className="auth-submit"
               >
                 {loading ? 'Signing in…' : 'Sign In'}
               </button>
 
-              <div className="relative py-0.5">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-red-100" />
-                </div>
-                <div className="relative flex justify-center">
-                  <span className="bg-white px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Or</span>
-                </div>
-              </div>
+              <div className="auth-divider">Or continue with</div>
 
               <button
                 type="button"
                 onClick={handleGoogleLogin}
                 disabled={googleButtonDisabled}
-                className="w-full py-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                className="auth-google"
               >
                 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" focusable="false">
                   <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.6 2.4 12 2.4 6.8 2.4 2.6 6.6 2.6 11.8S6.8 21.2 12 21.2c6.9 0 9.1-4.8 9.1-7.3 0-.5-.1-.9-.1-1.3H12z" />
@@ -257,9 +259,9 @@ export default function LoginPage() {
               </button>
             </div>
 
-            <p className="text-center text-slate-600 text-sm">
+            <p className="auth-form-footer">
               Don't have an account?{' '}
-              <Link to="/register" className="text-red-700 hover:underline">
+              <Link to="/register" className="auth-link">
                 Sign up
               </Link>
             </p>

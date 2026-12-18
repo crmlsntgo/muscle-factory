@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import { getProgressEntries, addProgressEntry, deleteProgressEntry } from '../services/firestoreService';
 import { formatNumber, todayString } from '../utils/formatters';
 import toast from 'react-hot-toast';
@@ -55,7 +55,7 @@ export default function ProgressPage() {
       setWeight('');
       setCaloriesConsumed('');
       await fetchEntries();
-    } catch (err) {
+    } catch {
       toast.error('Failed to save');
     } finally {
       setSaving(false);
@@ -224,6 +224,3 @@ export default function ProgressPage() {
     </div>
   );
 }
-
-
-

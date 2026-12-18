@@ -1,5 +1,5 @@
 import { useAuth } from '../context/AuthContext';
-import { useActiveUser } from '../context/ActiveUserContext';
+import { useActiveUser } from '../context/useActiveUser';
 import { useCalculations } from '../hooks/useCalculations';
 import {
   saveCalculation,
@@ -594,6 +594,5 @@ export default function CalculatorPage() {
     </div>
   );
 }
-
 
 
