@@ -54,14 +54,6 @@ const plans = [
   },
 ];
 
-const heroRotatingLines = [
-  'Track progress with confidence.',
-  'Measure every win with precision.',
-  'Stay consistent with clear insights.',
-  'Turn daily effort into visible results.',
-  'Train smarter with data you trust.',
-];
-
 const testimonials = [
   {
     quote:
@@ -117,7 +109,6 @@ export default function LandingPage() {
   const [contactNotice, setContactNotice] = useState('');
   const [gymQuery, setGymQuery] = useState('');
   const [selectedGymId, setSelectedGymId] = useState('');
-  const [heroVisible, setHeroVisible] = useState(false);
   const [visibleSections, setVisibleSections] = useState({
     locations: false,
     membership: false,
@@ -126,7 +117,6 @@ export default function LandingPage() {
     contact: false,
   });
   const [membershipStage, setMembershipStage] = useState(0);
-  const [heroLineIndex, setHeroLineIndex] = useState(0);
   const [testimonialIndex, setTestimonialIndex] = useState(0);
   const [testimonialPaused, setTestimonialPaused] = useState(false);
   const [draggingTestimonials, setDraggingTestimonials] = useState(false);
@@ -147,11 +137,6 @@ export default function LandingPage() {
       return name.includes(term) || address.includes(term);
     });
   }, [gymQuery]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setHeroVisible(true), 60);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -190,14 +175,6 @@ export default function LandingPage() {
       clearTimeout(stageTwo);
     };
   }, [visibleSections.membership]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setHeroLineIndex((prev) => (prev + 1) % heroRotatingLines.length);
-    }, 3800);
-
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (draggingTestimonials || testimonials.length <= 1 || testimonialPaused) return;
@@ -463,66 +440,53 @@ export default function LandingPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <MarketingNavbar hideOnScroll />
 
-      <main className="relative mx-auto max-w-7xl px-4 pt-40 pb-14 sm:px-6 lg:px-8 lg:pt-44 lg:pb-20 space-y-24">
-        <section
-          className={`grid gap-12 lg:grid-cols-[1.1fr_0.9fr] items-center transition-all duration-700 ease-out transform-gpu ${
-            heroVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'
-          }`}
-        >
-          <div className="space-y-7">
-            <p className="inline-flex items-center rounded-full bg-red-100 px-4 py-1 text-xs font-semibold uppercase tracking-widest text-red-700">
-              Precision Training Platform
+      {/* Full-bleed hero section: edge-to-edge beneath navbar, zero top gap */}
+      <section className="relative w-full h-[calc(100vh-80px)] min-h-[560px] max-h-[760px] mt-20 md:mt-24 overflow-hidden bg-black flex items-center">
+        <img
+          src="/hero-training.png"
+          alt="Athlete training"
+          className="absolute inset-0 w-full h-full object-cover object-[65%_top] md:object-contain md:object-right pointer-events-none select-none"
+        />
+        <div className="absolute inset-0 bg-black/55 md:bg-transparent md:bg-gradient-to-r md:from-black md:via-black/50 md:to-transparent"></div>
+        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 to-transparent"></div>
+
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-6 lg:px-8">
+          <div className="max-w-lg">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.2em] uppercase text-red-400 mb-3">
+              <span className="w-1 h-1 rounded-full bg-red-500"></span>
+              PRECISION TRAINING PLATFORM
             </p>
-            <h1 className="text-4xl font-black leading-tight text-slate-900 sm:text-5xl">
-              Build Stronger Habits.
-              <span className="hero-line-track mt-1 block min-h-[3.2rem] text-red-700">
-                <span key={heroLineIndex} className="hero-line block">
-                  {heroRotatingLines[heroLineIndex]}
-                </span>
-              </span>
+
+            <h1 className="mt-0 text-3xl sm:text-4xl lg:text-[2.75rem] font-extrabold tracking-tight leading-[1.12]">
+              <span className="text-slate-100">Build Stronger Habits.</span>
+              <span className="block mt-2 text-red-500">Measure every win with precision.</span>
             </h1>
-            <p className="max-w-xl text-lg leading-relaxed text-slate-600">
+
+            <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed max-w-md">
               Muscle Factory helps coaches and members manage nutrition targets, monitor performance trends,
               and stay consistent with clear data-driven insights.
             </p>
-            <div className="flex flex-wrap items-center gap-3">
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               <a
                 href="#membership"
-                className="inline-flex items-center gap-2 rounded-full bg-red-700 px-6 py-3 text-sm font-semibold text-white transition-all duration-300 hover:-translate-y-0.5 hover:bg-red-800"
+                className="inline-flex items-center gap-2 rounded-full bg-red-600 hover:bg-red-700 text-white text-sm font-semibold px-5 py-2.5 transition"
               >
                 View Memberships
                 <FaArrowRight className="text-xs" />
               </a>
               <Link
                 to="/register"
-                className="inline-flex items-center rounded-full border border-slate-300 bg-white px-6 py-3 text-sm font-semibold text-slate-700 transition-all duration-300 hover:-translate-y-0.5 hover:border-red-400 hover:text-red-700"
+                className="inline-flex items-center rounded-full border border-white/25 hover:border-white/50 hover:bg-white/10 text-white text-sm font-semibold px-5 py-2.5 rounded-full backdrop-blur-sm transition"
               >
                 Start Free Account
               </Link>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/70 sm:p-8">
-            <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Your training, made clear</p>
-            <h2 className="mt-3 text-3xl font-black leading-tight text-slate-900">The signals that keep good work moving.</h2>
-            <div className="mt-7 space-y-3">
-              {[
-                ['01', 'Know your numbers', 'Calorie and macro targets that fit your current goal.'],
-                ['02', 'See the trend', 'Progress views that make each week easier to understand.'],
-                ['03', 'Stay accountable', 'One shared rhythm for members, coaches, and teams.'],
-              ].map(([number, title, description]) => (
-                <div key={number} className="flex gap-4 rounded-2xl bg-slate-100 p-4">
-                  <span className="text-sm font-black text-red-700">{number}</span>
-                  <div>
-                    <p className="font-bold text-slate-900">{title}</p>
-                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{description}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
+      <main className="relative mx-auto max-w-7xl px-4 pt-0 pb-14 sm:px-6 lg:px-8 lg:pt-44 lg:pb-20 space-y-24">
         <section
           id="locations"
           data-reveal="locations"
