@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Check, Clock, Copy, Mail, Phone } from 'lucide-react';
-import { validateEmail } from '@/utils/validators';
 
 const CONTACT_FORM_ENDPOINT = (import.meta.env.VITE_CONTACT_FORM_ENDPOINT || '').trim();
 const CONTACT_RECEIVER_EMAIL = (import.meta.env.VITE_CONTACT_RECEIVER_EMAIL || '').trim();
@@ -11,6 +10,41 @@ const CONTACT_EMAIL = 'support@musclefactory.com';
 const CONTACT_PHONE = '+63 999 123 4567';
 const CONTACT_HOURS = 'Mon-Sat, 8:00 AM - 10:00 PM';
 const CONTACT_PHONE_TEL = `tel:+${CONTACT_PHONE.replace(/\D/g, '')}`;
+
+const FIELD_LIMITS = {
+  name: { min: 2, max: 80 },
+  email: { min: 5, max: 120 },
+  message: { min: 10, max: 1000 },
+};
+const SUBMIT_COOLDOWN_MS = 20000;
+
+const CTRL_CHAR_CODES = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127,
+];
+const CTRL_CHARS = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString(16).padStart(2, '0')}`).join('')}]`, 'g');
+
+function stripControlChars(value, { allowNewlines = false } = {}) {
+  let out = value.replace(CTRL_CHARS, '');
+  if (!allowNewlines) {
+    out = out.replace(/[\r\n]/g, '');
+  }
+  return out;
+}
+
+function normalizeSingleLine(value) {
+  return stripControlChars(value).replace(/\s+/g, ' ').trim();
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function isValidEmail(value) {
+  const trimmed = value.trim();
+  if (trimmed.includes('..')) return false;
+  if (trimmed.split('@').length !== 2) return false;
+  return EMAIL_RE.test(trimmed);
+}
+
+const NAME_CHARS_RE = /^[\p{L}\p{M}\s.'-,]*$/u;
 
 const frameClasses =
   'relative overflow-hidden rounded-[2rem] border border-zinc-800/80 bg-[#09090d] text-white shadow-[0_32px_90px_-30px_rgba(15,23,42,0.45)]';
@@ -59,49 +93,112 @@ export default function ContactSection({ sectionRef }) {
 
   const [form, setForm] = useState({ name: '', email: '', message: '' });
   const [contactErrors, setContactErrors] = useState({});
-  const [sending, setSending] = useState(false);
+  const [touched, setTouched] = useState({ name: false, email: false, message: false });
+  const [attempted, setAttempted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [, setTick] = useState(0);
   const [contactNotice, setContactNotice] = useState('');
+
+  const nameRef = useRef(null);
+  const emailRef = useRef(null);
+  const messageRef = useRef(null);
+  const honeypotRef = useRef(null);
+
+  const remainingCooldownMs = Math.max(0, cooldownUntil - Date.now());
+  const coolingDown = remainingCooldownMs > 0;
+
+  useEffect(() => {
+    if (cooldownUntil <= Date.now()) return undefined;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [cooldownUntil]);
 
   const handleChange = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
-    setContactErrors((prev) => ({ ...prev, [key]: '' }));
     setContactNotice('');
+    const err = validateField(key, value);
+    setContactErrors((prev) => (err ? prev : { ...prev, [key]: '' }));
   };
 
-  const validateContactForm = () => {
-    const errors = {};
-    const name = form.name.trim();
-    const email = form.email.trim();
-    const message = form.message.trim();
-
-    if (!name) errors.name = 'Enter your name.';
-    if (!email) {
-      errors.email = 'Enter your email.';
-    } else if (!validateEmail(email)) {
-      errors.email = 'Enter a valid email address.';
+  const validateField = (key, raw) => {
+    const limits = FIELD_LIMITS[key];
+    if (key === 'name') {
+      const cleaned = normalizeSingleLine(raw);
+      if (!cleaned) return 'Enter your name.';
+      if (!/\p{L}/u.test(cleaned)) return 'Please enter a valid name.';
+      if (!NAME_CHARS_RE.test(cleaned)) return 'Please enter a valid name.';
+      if (cleaned.length < limits.min) return `Name must be at least ${limits.min} characters.`;
+      if (cleaned.length > limits.max) return `Name must be at most ${limits.max} characters.`;
+      return '';
     }
-    if (!message) errors.message = 'Tell us how we can help.';
-
-    setContactErrors(errors);
-    return Object.keys(errors).length === 0;
+    if (key === 'email') {
+      const cleaned = raw.replace(/\s/g, '').trim();
+      if (!cleaned) return 'Enter your email.';
+      if (cleaned.length < limits.min || cleaned.length > limits.max) {
+        return `Email must be between ${limits.min} and ${limits.max} characters.`;
+      }
+      if (!isValidEmail(cleaned)) return 'Enter a valid email address.';
+      return '';
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || !/\S/.test(raw)) return 'Tell us how we can help.';
+    if (trimmed.length < limits.min) return `Message must be at least ${limits.min} characters.`;
+    if (trimmed.length > limits.max) return `Message must be at most ${limits.max} characters.`;
+    return '';
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateContactForm()) return;
+    if (isSubmitting) return;
 
-    const name = form.name.trim();
-    const email = form.email.trim();
+    const honeypotValue = honeypotRef.current ? honeypotRef.current.value : '';
+    if (honeypotValue.trim() !== '') {
+      return;
+    }
+
+    if (coolingDown) {
+      const secs = Math.ceil(remainingCooldownMs / 1000);
+      setContactNotice(`Please wait ${secs}s before sending another message.`);
+      return;
+    }
+
+    const name = normalizeSingleLine(form.name);
+    const email = form.email.replace(/\s/g, '').trim();
     const message = form.message.trim();
 
+    const nameErr = validateField('name', name);
+    const emailErr = validateField('email', email);
+    const messageErr = validateField('message', message);
+    if (nameErr || emailErr || messageErr) {
+      const any = {};
+      if (nameErr) any.name = nameErr;
+      if (emailErr) any.email = emailErr;
+      if (messageErr) any.message = messageErr;
+      setContactErrors(any);
+      setTouched({ name: true, email: true, message: true });
+      setAttempted(true);
+      if (nameErr && nameRef.current) nameRef.current.focus();
+      else if (emailErr && emailRef.current) emailRef.current.focus();
+      else if (messageErr && messageRef.current) messageRef.current.focus();
+      return;
+    }
+
     const triggerMailFallback = () => {
-      if (!CONTACT_RECEIVER_EMAIL || CONTACT_RECEIVER_EMAIL.includes('your-email@example.com')) {
+      const rawReceiver = (CONTACT_RECEIVER_EMAIL || '').trim();
+      if (!rawReceiver || rawReceiver.includes('your-email@example.com')) {
+        return false;
+      }
+
+      const safeReceiver = normalizeSingleLine(rawReceiver);
+      const unsafeReceiver = !isValidEmail(safeReceiver) || /[?&,;\s]/.test(safeReceiver);
+      if (unsafeReceiver) {
         return false;
       }
 
       const subject = encodeURIComponent(`New Gym Inquiry From ${name}`);
       const body = encodeURIComponent(`Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`);
-      window.location.href = `mailto:${CONTACT_RECEIVER_EMAIL}?subject=${subject}&body=${body}`;
+      window.location.href = `mailto:${safeReceiver}?subject=${subject}&body=${body}`;
       return true;
     };
 
@@ -117,7 +214,7 @@ export default function ContactSection({ sectionRef }) {
       return;
     }
 
-    setSending(true);
+    setIsSubmitting(true);
     try {
       const response = await fetch(CONTACT_FORM_ENDPOINT, {
         method: 'POST',
@@ -129,24 +226,19 @@ export default function ContactSection({ sectionRef }) {
           name,
           email,
           message,
-          source: 'muscle-factory-landing-page',
         }),
       });
 
-      let result = null;
-      try {
-        result = await response.json();
-      } catch {
-        result = null;
-      }
-
       if (!response.ok) {
-        const apiMessage = result?.errors?.[0]?.message || result?.error;
-        throw new Error(apiMessage || 'Failed to send message');
+        throw new Error('Failed to send message');
       }
 
       setForm({ name: '', email: '', message: '' });
+      setContactErrors({});
+      setTouched({ name: false, email: false, message: false });
+      setAttempted(false);
       setContactNotice('');
+      setCooldownUntil(Date.now() + SUBMIT_COOLDOWN_MS);
       toast.success('Thanks! Your message has been sent.');
     } catch (err) {
       console.error('Contact submit error', err);
@@ -155,11 +247,11 @@ export default function ContactSection({ sectionRef }) {
         setContactNotice('The form service is unavailable, so your email app is ready as a fallback.');
         toast('Form service unavailable. Opened your email app instead.');
       } else {
-        setContactNotice('We could not send your message. Please try again or email support@musclefactory.com.');
+        setContactNotice('Could not send your message right now. Please try again or email us directly.');
         toast.error('Failed to send message. Please try again.');
       }
     } finally {
-      setSending(false);
+      setIsSubmitting(false);
     }
   };
 
@@ -247,41 +339,78 @@ export default function ContactSection({ sectionRef }) {
         <div className="rounded-3xl border border-white/10 bg-white/[0.035] p-6 backdrop-blur-sm sm:p-8">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
-              <label htmlFor="contact-name" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-300">
-                Name
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="contact-name" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-300">
+                  Name
+                </label>
+                {form.name.length >= FIELD_LIMITS.name.max * 0.8 ? (
+                  <span className="tabular-nums text-[11px] text-zinc-500">
+                    {form.name.length} / {FIELD_LIMITS.name.max}
+                  </span>
+                ) : null}
+              </div>
               <input
                 id="contact-name"
+                ref={nameRef}
                 type="text"
+                maxLength={FIELD_LIMITS.name.max}
+                autoComplete="name"
                 value={form.name}
-                onChange={(e) => handleChange('name', e.target.value)}
+                onChange={(e) => handleChange('name', stripControlChars(e.target.value).slice(0, FIELD_LIMITS.name.max))}
+                onBlur={(e) => {
+                  setTouched((prev) => ({ ...prev, name: true }));
+                  const err = validateField('name', e.currentTarget.value);
+                  setContactErrors((prev) => ({ ...prev, name: err }));
+                }}
                 aria-invalid={Boolean(contactErrors.name)}
-                className="w-full rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20"
+                aria-describedby={contactErrors.name ? 'contact-name-error' : undefined}
+                className={`w-full rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20${contactErrors.name ? ' border-red-500/70 focus:border-red-500 focus:ring-red-500/20' : ''}`}
                 placeholder="Your full name"
                 required
               />
-              {contactErrors.name && (
-                <p className="mt-1 text-sm text-red-400">{contactErrors.name}</p>
-              )}
+              {contactErrors.name && (touched.name || attempted) ? (
+                <p id="contact-name-error" role="alert" className="mt-1.5 text-xs text-red-400">
+                  {contactErrors.name}
+                </p>
+              ) : null}
             </div>
 
             <div>
-              <label htmlFor="contact-email" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-300">
-                Email
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="contact-email" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-300">
+                  Email
+                </label>
+                {form.email.length >= FIELD_LIMITS.email.max * 0.8 ? (
+                  <span className="tabular-nums text-[11px] text-zinc-500">
+                    {form.email.length} / {FIELD_LIMITS.email.max}
+                  </span>
+                ) : null}
+              </div>
               <input
                 id="contact-email"
+                ref={emailRef}
                 type="email"
+                maxLength={FIELD_LIMITS.email.max}
+                autoComplete="email"
+                inputMode="email"
                 value={form.email}
-                onChange={(e) => handleChange('email', e.target.value)}
+                onChange={(e) => handleChange('email', stripControlChars(e.target.value).replace(/\s/g, '').slice(0, FIELD_LIMITS.email.max))}
+                onBlur={(e) => {
+                  setTouched((prev) => ({ ...prev, email: true }));
+                  const err = validateField('email', e.currentTarget.value);
+                  setContactErrors((prev) => ({ ...prev, email: err }));
+                }}
                 aria-invalid={Boolean(contactErrors.email)}
-                className="w-full rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20"
+                aria-describedby={contactErrors.email ? 'contact-email-error' : undefined}
+                className={`w-full rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20${contactErrors.email ? ' border-red-500/70 focus:border-red-500 focus:ring-red-500/20' : ''}`}
                 placeholder="name@company.com"
                 required
               />
-              {contactErrors.email && (
-                <p className="mt-1 text-sm text-red-400">{contactErrors.email}</p>
-              )}
+              {contactErrors.email && (touched.email || attempted) ? (
+                <p id="contact-email-error" role="alert" className="mt-1.5 text-xs text-red-400">
+                  {contactErrors.email}
+                </p>
+              ) : null}
             </div>
 
             <div>
@@ -290,25 +419,53 @@ export default function ContactSection({ sectionRef }) {
               </label>
               <textarea
                 id="contact-message"
+                ref={messageRef}
                 value={form.message}
-                onChange={(e) => handleChange('message', e.target.value)}
+                maxLength={FIELD_LIMITS.message.max}
+                onChange={(e) => handleChange('message', stripControlChars(e.target.value, { allowNewlines: true }).slice(0, FIELD_LIMITS.message.max))}
+                onBlur={(e) => {
+                  setTouched((prev) => ({ ...prev, message: true }));
+                  const err = validateField('message', e.currentTarget.value);
+                  setContactErrors((prev) => ({ ...prev, message: err }));
+                }}
                 aria-invalid={Boolean(contactErrors.message)}
-                className="min-h-28 w-full resize-none rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20"
+                aria-describedby={contactErrors.message ? 'contact-message-error' : undefined}
+                className={`min-h-28 w-full resize-none rounded-xl border border-white/12 bg-[#0f0f15] px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20${contactErrors.message ? ' border-red-500/70 focus:border-red-500 focus:ring-red-500/20' : ''}`}
                 placeholder="Tell us what you need help with"
                 required
               />
-              {contactErrors.message && (
-                <p className="mt-1 text-sm text-red-400">{contactErrors.message}</p>
-              )}
+              <div className="mt-1.5 flex justify-end">
+                <span
+                  className={`tabular-nums text-xs ${form.message.length === FIELD_LIMITS.message.max ? 'text-red-400' : form.message.length >= FIELD_LIMITS.message.max * 0.9 ? 'text-amber-400' : 'text-zinc-500'}`}
+                >
+                  {form.message.length} / {FIELD_LIMITS.message.max}
+                </span>
+              </div>
+              {contactErrors.message && (touched.message || attempted) ? (
+                <p id="contact-message-error" role="alert" className="mt-1.5 text-xs text-red-400">
+                  {contactErrors.message}
+                </p>
+              ) : null}
             </div>
+
+            <input
+              ref={honeypotRef}
+              type="text"
+              name="website"
+              defaultValue=""
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="sr-only"
+            />
 
             <button
               type="submit"
-              disabled={sending}
+              disabled={isSubmitting || coolingDown}
               className="group inline-flex items-center gap-2 rounded-full bg-red-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-red-600/25 transition-colors hover:bg-red-500 disabled:opacity-60"
             >
-              {sending ? 'Sending...' : 'Send Message'}
-              {sending ? (
+              {isSubmitting ? 'Sending...' : 'Send Message'}
+              {isSubmitting ? (
                 <span
                   aria-hidden="true"
                   className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-white"
