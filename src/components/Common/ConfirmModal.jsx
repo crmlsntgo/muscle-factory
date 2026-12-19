@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 export default function ConfirmModal({
   isOpen,
@@ -73,10 +74,10 @@ export default function ConfirmModal({
     confirmLabel?.toLowerCase().includes('void') ||
     confirmLabel?.toLowerCase().includes('clear');
 
-  return (
+  const modalContent = (
     <div
       ref={modalRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-[400] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
       onClick={loading ? undefined : onClose}
       role="dialog"
       aria-modal="true"
@@ -115,4 +116,8 @@ export default function ConfirmModal({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(modalContent, document.body);
 }

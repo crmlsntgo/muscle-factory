@@ -7,6 +7,7 @@ import { FOOD_DATABASE, FOOD_CATEGORIES } from '../utils/foodDatabase';
 import { formatNumber, todayString } from '../utils/formatters';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import toast from 'react-hot-toast';
+import { createPortal } from 'react-dom';
 import { HiOutlinePlus, HiOutlineTrash, HiOutlineSearch, HiOutlineX, HiOutlinePencil } from 'react-icons/hi';
 import { Scale, Cookie, Package } from 'lucide-react';
 import { motion as Motion, useReducedMotion } from 'motion/react';
@@ -62,6 +63,13 @@ const sanitizeDecimal = (value, maxLen = 8) => {
 const toSafeNum = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeServingDisplay = (serving) => {
+  const s = String(serving || '');
+  if (s.endsWith('1 servings')) return `${s.slice(0, -10)}1 serving`;
+  if (s.endsWith('1 pieces')) return `${s.slice(0, -8)}1 piece`;
+  return s;
 };
 
 const localTodayYMD = () => {
@@ -378,7 +386,7 @@ export default function FoodLogPage() {
         portionVal = multiplier;
         servingLabel = selectedFood.measurementType === 'piece'
           ? multiplier === 1 ? '1 piece' : `${multiplier} pieces`
-          : `${multiplier} servings`;
+          : multiplier === 1 ? '1 serving' : `${multiplier} servings`;
       }
 
       await saveFoodLog({
@@ -631,7 +639,7 @@ export default function FoodLogPage() {
                     <tr key={log.id} className="border-b border-border-subtle/50 hover:bg-surface-muted/50">
                       <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary break-words">{log.foodName}</td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-secondary">
-                        {log.portion}× {log.serving}
+                        {toSafeNum(log.portion) === 1 ? normalizeServingDisplay(log.serving) : `${log.portion}× ${normalizeServingDisplay(log.serving)}`}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums font-semibold text-accent">{formatNumber(toSafeNum(log.calories))} kcal</td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{toSafeNum(log.protein).toFixed(1)}g</td>
@@ -842,9 +850,9 @@ export default function FoodLogPage() {
         </div>
       </Motion.div>
 
-      {showAddModal && selectedFood ? (
+      {showAddModal && selectedFood && typeof document !== 'undefined' ? createPortal((
         <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-food-title"
@@ -853,7 +861,7 @@ export default function FoodLogPage() {
           }}
         >
           <div
-            className="bg-surface rounded-2xl p-6 max-w-md w-full mx-4 border border-border-subtle shadow-2xl max-h-[90vh] overflow-y-auto"
+            className="bg-surface rounded-2xl p-6 max-w-md w-full mx-4 border border-border-subtle shadow-2xl my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-6">
@@ -992,11 +1000,13 @@ export default function FoodLogPage() {
             </form>
           </div>
         </div>
+        ),
+        document.body
       ) : null}
 
-      {showCreateModal ? (
+      {showCreateModal && typeof document !== 'undefined' ? createPortal((
         <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-food-title"
@@ -1005,7 +1015,7 @@ export default function FoodLogPage() {
           }}
         >
           <div
-            className="bg-surface rounded-2xl p-6 max-w-md w-full mx-4 border border-border-subtle shadow-2xl max-h-[90vh] overflow-y-auto"
+            className="bg-surface rounded-2xl p-6 max-w-md w-full mx-4 border border-border-subtle shadow-2xl my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-6">
@@ -1235,6 +1245,8 @@ export default function FoodLogPage() {
             </form>
           </div>
         </div>
+        ),
+        document.body
       ) : null}
 
       <ConfirmModal
