@@ -22,6 +22,7 @@ import {
   ScrollVelocityContainer,
   ScrollVelocityRow,
 } from '../components/ui/scroll-based-velocity';
+import PlatformShowcase from '../components/Marketing/PlatformShowcase';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -510,11 +511,11 @@ export default function LandingPage() {
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-[#060608] to-transparent sm:w-28"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-20 bg-gradient-to-r from-[#060608] via-[#060608]/85 to-transparent sm:w-32"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-[#060608] to-transparent sm:w-28"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-20 bg-gradient-to-l from-[#060608] via-[#060608]/85 to-transparent sm:w-32"
         />
 
         <ScrollVelocityContainer className="relative">
@@ -549,6 +550,13 @@ export default function LandingPage() {
       </section>
 
       <section
+        aria-label="Interactive platform preview"
+        className="relative w-full overflow-x-clip bg-slate-50"
+      >
+        <PlatformShowcase />
+      </section>
+
+      <section
         id="locations"
         data-reveal="locations"
         ref={setSectionRef('locations')}
@@ -559,7 +567,7 @@ export default function LandingPage() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
           transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-          className="mx-auto w-full max-w-7xl px-4 pt-16 sm:px-6 lg:px-8 lg:pt-24"
+          className="mx-auto w-full max-w-7xl px-4 pt-8 sm:px-6 lg:px-8 lg:pt-12"
         >
           <div className="relative overflow-hidden rounded-[2rem] border border-zinc-800/80 bg-[#060608] shadow-[0_32px_90px_-30px_rgba(15,23,42,0.45)]">
             <div

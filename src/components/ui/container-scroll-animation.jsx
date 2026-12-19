@@ -1,6 +1,8 @@
 "use client";
 import React, { useRef } from "react";
-import { useScroll, useTransform, motion } from "motion/react";
+import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
+
+const MotionDiv = motion.div;
 
 export const ContainerScroll = ({
   titleComponent,
@@ -11,6 +13,7 @@ export const ContainerScroll = ({
     target: containerRef,
   });
   const [isMobile, setIsMobile] = React.useState(false);
+  const prefersReducedMotion = useReducedMotion();
 
   React.useEffect(() => {
     const checkMobile = () => {
@@ -23,21 +26,25 @@ export const ContainerScroll = ({
     };
   }, []);
 
-  const scaleDimensions = () => {
-    return isMobile ? [0.7, 0.9] : [1.05, 1];
-  };
+  const scaleRange = useTransform(
+    scrollYProgress,
+    [0, 1],
+    isMobile ? [0.7, 0.9] : [1.05, 1]
+  );
+  const rotateRange = useTransform(scrollYProgress, [0, 1], [16, 0]);
+  const translateRange = useTransform(scrollYProgress, [0, 1], [0, -48]);
 
-  const rotate = useTransform(scrollYProgress, [0, 1], [20, 0]);
-  const scale = useTransform(scrollYProgress, [0, 1], scaleDimensions());
-  const translate = useTransform(scrollYProgress, [0, 1], [0, -100]);
+  const rotate = prefersReducedMotion ? 0 : rotateRange;
+  const scale = prefersReducedMotion ? 1 : scaleRange;
+  const translate = prefersReducedMotion ? 0 : translateRange;
 
   return (
     <div
-      className="h-[60rem] md:h-[80rem] flex items-center justify-center relative p-2 md:p-20"
+      className="relative flex h-[46rem] items-center justify-center px-4 py-8 sm:px-6 md:h-[58rem] md:py-14 lg:px-8"
       ref={containerRef}
     >
       <div
-        className="py-10 md:py-40 w-full relative"
+        className="relative w-full py-6 md:py-12"
         style={{
           perspective: "1000px",
         }}
@@ -56,14 +63,14 @@ export const Header = ({
   titleComponent
 }) => {
   return (
-    <motion.div
+    <MotionDiv
       style={{
         translateY: translate,
       }}
-      className="div max-w-5xl mx-auto text-center"
+      className="mx-auto max-w-5xl text-center"
     >
       {titleComponent}
-    </motion.div>
+    </MotionDiv>
   );
 };
 
@@ -73,18 +80,18 @@ export const Card = ({
   children
 }) => {
   return (
-    <motion.div
+    <MotionDiv
       style={{
         rotateX: rotate,
         scale,
         boxShadow:
           "0 0 #0000004d, 0 9px 20px #0000004a, 0 37px 37px #00000042, 0 84px 50px #00000026, 0 149px 60px #0000000a, 0 233px 65px #00000003",
       }}
-      className="max-w-5xl -mt-12 mx-auto h-[30rem] md:h-[40rem] w-full border-4 border-[#6C6C6C] p-2 md:p-6 bg-[#222222] rounded-[30px] shadow-2xl"
+      className="mx-auto -mt-4 h-[31rem] w-full max-w-6xl rounded-[28px] border border-white/15 bg-[#121218] p-2 shadow-2xl sm:-mt-6 md:h-[39rem] md:p-3"
     >
-      <div className=" h-full w-full  overflow-hidden rounded-2xl bg-gray-100 dark:bg-zinc-900 md:rounded-2xl md:p-4 ">
+      <div className="h-full w-full overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#09090d]">
         {children}
       </div>
-    </motion.div>
+    </MotionDiv>
   );
 };
