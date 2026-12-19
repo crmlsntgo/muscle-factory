@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useInView, useReducedMotion } from 'motion/react';
 import { ArrowRight, Check, ChevronDown, Minus } from 'lucide-react';
 import { MagicCard } from '@/components/ui/magic-card';
 import { BorderBeam } from '@/components/ui/border-beam';
@@ -45,14 +45,14 @@ function PlanBadge({ plan }) {
   );
 }
 
-function PriceDisplay({ prefix, amount, reduceMotion }) {
+function PriceDisplay({ prefix, amount, reduceMotion, delay = 0 }) {
   return (
     <>
       <span>{prefix}</span>
       {reduceMotion ? (
         <span>{amount.toLocaleString('en-US')}</span>
       ) : (
-        <NumberTicker value={amount} />
+        <NumberTicker value={amount} delay={delay} />
       )}
     </>
   );
@@ -73,20 +73,71 @@ function PlanFeature({ feature, featured = false }) {
   );
 }
 
-function SidePlanCard({ plan, reduceMotion, index }) {
+function getFeaturedMotion({ reduceMotion, isDesktop, cardsInView, index }) {
+  if (reduceMotion) {
+    return {
+      initial: false,
+      animate: { opacity: 1, x: '0%', y: 0, scale: 1 },
+      transition: { duration: 0 },
+    };
+  }
+
+  if (isDesktop) {
+    return {
+      initial: { opacity: 0, y: 24, scale: 0.92 },
+      animate: cardsInView ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 24, scale: 0.92 },
+      transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+    };
+  }
+
+  return {
+    initial: { opacity: 0, y: 20 },
+    animate: cardsInView ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 },
+    transition: { duration: 0.5, delay: index * 0.08, ease: [0.22, 1, 0.36, 1] },
+  };
+}
+
+function getSideMotion({ reduceMotion, isDesktop, cardsInView, side, index }) {
+  if (reduceMotion) {
+    return {
+      initial: false,
+      animate: { opacity: 1, x: '0%', y: 0, scale: 1 },
+      transition: { duration: 0 },
+    };
+  }
+
+  if (isDesktop) {
+    const startX = side === 'left' ? '106%' : '-106%';
+    return {
+      initial: { opacity: 0, x: startX, scale: 0.92 },
+      animate: cardsInView
+        ? { opacity: 1, x: '0%', scale: 1 }
+        : { opacity: 0, x: startX, scale: 0.92 },
+      transition: {
+        opacity: { duration: 0.22, delay: 0.22 },
+        x: { type: 'spring', stiffness: 170, damping: 24, mass: 0.9, delay: 0.24 },
+        scale: { duration: 0.42, delay: 0.24, ease: [0.22, 1, 0.36, 1] },
+      },
+    };
+  }
+
+  return {
+    initial: { opacity: 0, y: 20 },
+    animate: cardsInView ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 },
+    transition: { duration: 0.5, delay: index * 0.08, ease: [0.22, 1, 0.36, 1] },
+  };
+}
+
+function SidePlanCard({ plan, reduceMotion, index, isDesktop, cardsInView, side }) {
   const { prefix, amount } = parsePrice(plan.price);
+  const cardMotion = getSideMotion({ reduceMotion, isDesktop, cardsInView, side, index });
 
   return (
     <MotionDiv
-      initial={reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.15 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.5,
-        delay: reduceMotion ? 0 : index * 0.08,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className="h-full"
+      initial={cardMotion.initial}
+      animate={cardMotion.animate}
+      transition={cardMotion.transition}
+      className="relative z-10 h-full hover:z-30 focus-within:z-30"
     >
       <MagicCard
         gradientSize={260}
@@ -103,7 +154,7 @@ function SidePlanCard({ plan, reduceMotion, index }) {
           <p className="mt-2 text-sm leading-relaxed text-slate-500 lg:min-h-[3rem]">{plan.description}</p>
 
           <p className="mt-6 flex items-baseline gap-1 text-4xl font-black tracking-tight text-slate-900 tabular-nums sm:text-[2.75rem]">
-            <PriceDisplay prefix={prefix} amount={amount} reduceMotion={reduceMotion} />
+            <PriceDisplay prefix={prefix} amount={amount} reduceMotion={reduceMotion} delay={0.34} />
             <span className="text-sm font-semibold text-slate-500">{plan.period}</span>
           </p>
 
@@ -133,20 +184,16 @@ function SidePlanCard({ plan, reduceMotion, index }) {
   );
 }
 
-function FeaturedPlanCard({ plan, reduceMotion, index }) {
+function FeaturedPlanCard({ plan, reduceMotion, index, isDesktop, cardsInView }) {
   const { prefix, amount } = parsePrice(plan.price);
+  const cardMotion = getFeaturedMotion({ reduceMotion, isDesktop, cardsInView, index });
 
   return (
     <MotionDiv
-      initial={reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.15 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.5,
-        delay: reduceMotion ? 0 : index * 0.08,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className="h-full"
+      initial={cardMotion.initial}
+      animate={cardMotion.animate}
+      transition={cardMotion.transition}
+      className="relative z-20 h-full"
     >
       <div className="relative h-full overflow-hidden rounded-3xl border border-white/15 bg-[#09090d] text-white shadow-[0_28px_70px_-24px_rgba(9,9,13,0.55)]">
         <div
@@ -173,7 +220,7 @@ function FeaturedPlanCard({ plan, reduceMotion, index }) {
               <p className="mt-2 text-sm leading-relaxed text-zinc-400 lg:min-h-[3rem]">{plan.description}</p>
 
               <p className="mt-6 flex items-baseline gap-1 text-4xl font-black tracking-tight text-white tabular-nums sm:text-[2.75rem]">
-                <PriceDisplay prefix={prefix} amount={amount} reduceMotion={reduceMotion} />
+                <PriceDisplay prefix={prefix} amount={amount} reduceMotion={reduceMotion} delay={0.1} />
                 <span className="text-sm font-semibold text-zinc-400">{plan.period}</span>
               </p>
 
@@ -304,13 +351,36 @@ function ComparePanel({ plans }) {
 export default function MembershipSection({ plans, sectionRef }) {
   const reduceMotion = useReducedMotion();
   const [showCompare, setShowCompare] = useState(false);
+  const cardsRef = useRef(null);
+  const cardsInView = useInView(cardsRef, { once: true, amount: 0.25 });
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+
+    const query = window.matchMedia('(min-width: 1024px)');
+    const handleChange = (event) => setIsDesktop(event.matches);
+
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', handleChange);
+      return () => query.removeEventListener('change', handleChange);
+    }
+
+    query.addListener(handleChange);
+    return () => query.removeListener(handleChange);
+  }, []);
+
+  const featuredIndex = plans.findIndex((plan) => plan.featured);
 
   return (
     <section
       id="membership"
       data-reveal="membership"
       ref={sectionRef}
-      className="scroll-mt-28 space-y-8"
+      className="scroll-mt-28 space-y-8 overflow-x-clip"
     >
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -321,7 +391,7 @@ export default function MembershipSection({ plans, sectionRef }) {
           <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-tight text-slate-900 sm:text-4xl lg:text-[2.65rem]">
             Programs Built For <span className="text-red-600">Every Stage</span>
           </h2>
-          <p className="mt-3 max-w-xl text-sm text-slate-600 sm:text-base">
+          <p className="mt-3 max-w-2xl text-sm text-slate-600 sm:text-base">
             Clear daily and monthly plans in PHP — pick the tier that matches your training stage.
           </p>
         </div>
@@ -341,7 +411,7 @@ export default function MembershipSection({ plans, sectionRef }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-stretch">
+      <div ref={cardsRef} className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-stretch">
         {plans.map((plan, index) =>
           plan.featured ? (
             <FeaturedPlanCard
@@ -349,6 +419,8 @@ export default function MembershipSection({ plans, sectionRef }) {
               plan={plan}
               index={index}
               reduceMotion={Boolean(reduceMotion)}
+              isDesktop={isDesktop}
+              cardsInView={cardsInView}
             />
           ) : (
             <SidePlanCard
@@ -356,6 +428,9 @@ export default function MembershipSection({ plans, sectionRef }) {
               plan={plan}
               index={index}
               reduceMotion={Boolean(reduceMotion)}
+              isDesktop={isDesktop}
+              cardsInView={cardsInView}
+              side={featuredIndex >= 0 && index < featuredIndex ? 'left' : 'right'}
             />
           )
         )}
