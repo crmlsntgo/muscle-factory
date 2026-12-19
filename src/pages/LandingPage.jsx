@@ -5,7 +5,6 @@ import { motion } from 'motion/react';
 import { ArrowUpRight, RotateCcw, Search, X } from 'lucide-react';
 import {
   FaArrowRight,
-  FaCheckCircle,
   FaEnvelope,
   FaFacebookF,
   FaInstagram,
@@ -25,6 +24,7 @@ import {
 import PlatformShowcase from '../components/Marketing/PlatformShowcase';
 import FeatureCarousel from '../components/Marketing/FeatureCarousel';
 import MembershipSection from '../components/Marketing/MembershipSection';
+import AboutSection from '../components/Marketing/AboutSection';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -707,62 +707,12 @@ export default function LandingPage() {
       <main className="relative mx-auto max-w-7xl px-4 pb-14 pt-14 sm:px-6 sm:pt-16 lg:px-8 lg:pb-20 lg:pt-20 space-y-24">
         <MembershipSection plans={plans} sectionRef={setSectionRef('membership')} />
 
-        <section
-          id="about"
-          data-reveal="about"
-          ref={setSectionRef('about')}
-          style={revealStyle('about')}
-          className={`scroll-mt-28 grid gap-8 lg:grid-cols-[1fr_1fr] items-stretch transition-all transform-gpu ${revealClass('about')}`}
-        >
-          <div
-            className={`rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70 transition-all duration-700 ease-out ${
-              visibleSections.about ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-10'
-            }`}
-          >
-            <p className="text-sm font-semibold uppercase tracking-widest text-red-700">About Us</p>
-            <h2 className="mt-2 text-3xl font-bold text-slate-900">A Coaching-First Platform That Scales</h2>
-            <p className="mt-4 text-slate-600 leading-relaxed">
-              We designed Muscle Factory to help coaches manage multiple clients with precision while giving each
-              member an experience that feels personalized, accountable, and motivating.
-            </p>
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl bg-slate-100 p-4">
-                <p className="text-sm font-semibold text-slate-800">Data-Driven Planning</p>
-                <p className="mt-1 text-sm text-slate-600">Track goals, calories, and long-term progress with clarity.</p>
-              </div>
-              <div className="rounded-xl bg-slate-100 p-4">
-                <p className="text-sm font-semibold text-slate-800">Coach + Client Sync</p>
-                <p className="mt-1 text-sm text-slate-600">Centralized records so everyone works from one source of truth.</p>
-              </div>
-            </div>
-          </div>
-
-          <div
-            className={`rounded-3xl bg-slate-900 p-7 text-slate-100 shadow-xl shadow-slate-300/30 transition-all duration-700 ease-out ${
-              visibleSections.about ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-10'
-            }`}
-            style={{ transitionDelay: visibleSections.about ? '760ms' : '0ms' }}
-          >
-            <p className="text-sm font-semibold uppercase tracking-widest text-red-300">Why Teams Choose Us</p>
-            <ul className="mt-5 space-y-4">
-              <li className="flex gap-3">
-                <FaCheckCircle className="mt-1 text-red-300" />
-                <span>Clean, practical dashboards for coaches and clients.</span>
-              </li>
-              <li className="flex gap-3">
-                <FaCheckCircle className="mt-1 text-red-300" />
-                <span>Fast goal updates that adapt to each training phase.</span>
-              </li>
-              <li className="flex gap-3">
-                <FaCheckCircle className="mt-1 text-red-300" />
-                <span>Reliable progress visibility to reinforce consistency.</span>
-              </li>
-            </ul>
-            <div className="mt-8 rounded-2xl bg-white/10 p-4 text-sm">
-              "Our clients finally understand where they are improving week over week."
-            </div>
-          </div>
-        </section>
+        <AboutSection
+          gymCount={gymLocations.length}
+          planCount={plans.length}
+          photoSrc={gymLocations[5]?.image || gymLocations[0]?.image}
+          sectionRef={setSectionRef('about')}
+        />
 
         <section
           id="reviews"
