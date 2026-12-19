@@ -1,6 +1,7 @@
+import { useContext } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2 } from 'lucide-react';
-import { Carousel, Card } from '@/components/ui/apple-cards-carousel';
+import { Carousel, Card, CardModalContext } from '@/components/ui/apple-cards-carousel';
 import { gymLocations } from '@/utils/gymLocations';
 
 const FEATURES = [
@@ -66,6 +67,30 @@ const FEATURES = [
   },
 ];
 
+function FeatureModalActions() {
+  const { closeModal } = useContext(CardModalContext);
+
+  return (
+    <div className="mt-6 flex flex-wrap items-center gap-4">
+      <Link
+        to="/register"
+        onClick={closeModal}
+        className="inline-flex items-center justify-center gap-2 rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
+      >
+        Start Free Account
+        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+      </Link>
+      <a
+        href="#locations"
+        onClick={closeModal}
+        className="text-sm font-semibold text-zinc-400 underline-offset-4 transition-colors hover:text-white hover:underline"
+      >
+        Explore Branches
+      </a>
+    </div>
+  );
+}
+
 function FeatureModalContent({ feature, image }) {
   return (
     <div>
@@ -94,21 +119,7 @@ function FeatureModalContent({ feature, image }) {
         ))}
       </ul>
 
-      <div className="mt-6 flex flex-wrap items-center gap-4">
-        <Link
-          to="/register"
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
-        >
-          Start Free Account
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-        <a
-          href="#locations"
-          className="text-sm font-semibold text-zinc-400 underline-offset-4 transition-colors hover:text-white hover:underline"
-        >
-          Explore Branches
-        </a>
-      </div>
+      <FeatureModalActions />
     </div>
   );
 }
