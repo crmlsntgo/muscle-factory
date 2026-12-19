@@ -17,6 +17,11 @@ import {
 } from 'react-icons/fa';
 import { FaTiktok } from 'react-icons/fa6';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
+import { ScrollProgress } from '../components/ui/scroll-progress';
+import {
+  ScrollVelocityContainer,
+  ScrollVelocityRow,
+} from '../components/ui/scroll-based-velocity';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -451,6 +456,7 @@ export default function LandingPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <MarketingNavbar hideOnScroll />
+      <ScrollProgress className="pointer-events-none fixed inset-x-0 top-0 z-[1400] h-[2px] bg-linear-to-r from-red-700 via-red-500 to-red-400 shadow-[0_0_10px_rgba(239,68,68,0.55)]" />
 
       {/* Full-bleed hero section: edge-to-edge beneath navbar, zero top gap */}
       <section className="relative w-full h-[calc(100vh-80px)] min-h-[560px] max-h-[760px] mt-20 md:mt-24 overflow-hidden bg-black flex items-center">
@@ -496,6 +502,50 @@ export default function LandingPage() {
             </div>
           </div>
         </div>
+      </section>
+
+      <section
+        aria-label="Platform capabilities"
+        className="relative w-full select-none overflow-x-clip border-y border-white/[0.08] bg-[#060608] py-7 sm:py-9"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-[#060608] to-transparent sm:w-28"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-[#060608] to-transparent sm:w-28"
+        />
+
+        <ScrollVelocityContainer className="relative">
+          <ScrollVelocityRow baseVelocity={2} direction={1} scrollReactivity={false}>
+            <span className="flex items-center gap-5 pr-5 text-2xl font-black uppercase tracking-tight text-zinc-100 sm:gap-8 sm:pr-8 sm:text-3xl lg:text-4xl">
+              <span>Calorie Precision</span>
+              <span className="text-red-500" aria-hidden="true">/</span>
+              <span>Macro Targets</span>
+              <span className="text-red-500" aria-hidden="true">/</span>
+              <span>Attendance Streaks</span>
+              <span className="text-red-500" aria-hidden="true">/</span>
+              <span>Coach Sync</span>
+              <span className="text-red-500" aria-hidden="true">/</span>
+            </span>
+          </ScrollVelocityRow>
+
+          <div className="mt-3 sm:mt-4">
+            <ScrollVelocityRow baseVelocity={2} direction={-1} scrollReactivity={false}>
+              <span className="flex items-center gap-5 pr-5 text-2xl font-black uppercase tracking-tight text-zinc-500 sm:gap-8 sm:pr-8 sm:text-3xl lg:text-4xl">
+                <span>6 Metro Manila Branches</span>
+                <span className="text-red-500/70" aria-hidden="true">/</span>
+                <span>Real-Time Logging</span>
+                <span className="text-red-500/70" aria-hidden="true">/</span>
+                <span>Progress Analytics</span>
+                <span className="text-red-500/70" aria-hidden="true">/</span>
+                <span>Built for Consistency</span>
+                <span className="text-red-500/70" aria-hidden="true">/</span>
+              </span>
+            </ScrollVelocityRow>
+          </div>
+        </ScrollVelocityContainer>
       </section>
 
       <section
