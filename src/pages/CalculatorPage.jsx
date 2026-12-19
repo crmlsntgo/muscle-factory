@@ -583,7 +583,8 @@ export default function CalculatorPage() {
                   <p className="text-text-muted text-xs mb-1">TDEE</p>
                   <p className="text-xl font-bold tabular-nums text-text-primary">{formatNumber(results.tdee)} <span className="text-xs text-text-muted">kcal</span></p>
                 </div>
-                <div className="bg-surface-muted rounded-xl p-4 border border-t-2 border-t-red-600 shadow-sm">
+                <div className="relative overflow-hidden rounded-xl border border-red-500/30 bg-surface-muted p-4">
+                  <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
                   <p className="text-text-muted text-xs mb-1">Daily Target</p>
                   <p className="text-xl font-bold tabular-nums text-text-primary">{formatNumber(results.calories)} <span className="text-xs text-text-muted">kcal</span></p>
                 </div>
@@ -721,34 +722,34 @@ export default function CalculatorPage() {
               <table className="w-full text-sm text-left">
                 <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
                   <tr>
-                    <th className="pb-2 pr-4">Date</th>
-                    <th className="pb-2 pr-4">Name</th>
-                    <th className="pb-2 pr-4">Goal</th>
-                    <th className="pb-2 pr-4 text-right tabular-nums">BMR</th>
-                    <th className="pb-2 pr-4 text-right tabular-nums">TDEE</th>
-                    <th className="pb-2 pr-4 text-right tabular-nums">Calories</th>
-                    <th className="pb-2 pr-4 text-right tabular-nums">P / C / F</th>
-                    <th className="pb-2 pr-4">Action</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-left">Date</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-left">Name</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Goal</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">BMR</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">TDEE</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Calories</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">P / C / F</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {history.map((h) => (
                     <tr key={h.id} className="border-b border-border-subtle/50 hover:bg-surface-muted/60">
-                      <td className="py-2 pr-4 text-text-secondary text-xs tabular-nums">{formatDate(h.createdAt)}</td>
-                      <td className="py-2 pr-4 font-medium text-text-primary">{h.name?.trim() || '—'}</td>
-                      <td className="py-2 pr-4">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-left text-text-secondary text-xs tabular-nums">{formatDate(h.createdAt)}</td>
+                      <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary">{h.name?.trim() || '—'}</td>
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center">
                         <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium text-text-secondary border border-border-subtle capitalize">
                           {GOAL_PRESETS[h.goal]?.label ?? h.goal}
                         </span>
                       </td>
-                      <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{formatNumber(h.bmr)}</td>
-                      <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">{formatNumber(h.tdee)}</td>
-                      <td className="py-2 pr-4 text-right tabular-nums font-semibold text-accent">{formatNumber(h.calories)}</td>
-                      <td className="py-2 pr-4 text-right tabular-nums text-text-secondary">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-secondary">{formatNumber(h.bmr)}</td>
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-secondary">{formatNumber(h.tdee)}</td>
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums font-semibold text-accent">{formatNumber(h.calories)}</td>
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-secondary">
                         {h.macros?.protein}g / {h.macros?.carbs}g / {h.macros?.fats}g
                       </td>
-                      <td className="py-2 pr-4">
-                        <div className="flex items-center justify-end gap-2">
+                      <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <div className="flex items-center justify-center gap-2">
                           <button
                             type="button"
                             aria-label="Load calculation"
