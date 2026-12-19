@@ -1,18 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import toast from 'react-hot-toast';
 import { motion } from 'motion/react';
 import { ArrowUpRight, RotateCcw, Search, X } from 'lucide-react';
-import {
-  FaArrowRight,
-  FaEnvelope,
-  FaFacebookF,
-  FaInstagram,
-  FaLinkedinIn,
-  FaPhoneAlt,
-  FaRegClock,
-} from 'react-icons/fa';
-import { FaTiktok } from 'react-icons/fa6';
+import { FaArrowRight } from 'react-icons/fa';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
 import { ScrollProgress } from '../components/ui/scroll-progress';
 import {
@@ -24,19 +14,12 @@ import FeatureCarousel from '../components/Marketing/FeatureCarousel';
 import MembershipSection from '../components/Marketing/MembershipSection';
 import AboutSection from '../components/Marketing/AboutSection';
 import ReviewsSection from '../components/Marketing/ReviewsSection';
+import ContactSection from '../components/Marketing/ContactSection';
+import FooterSection from '../components/Marketing/FooterSection';
 import { gymLocations } from '../utils/gymLocations';
-import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
 
 const GymMap = lazy(() => import('../components/Marketing/GymMap'));
-
-const navLinks = [
-  { href: '#locations', label: 'Locations' },
-  { href: '#membership', label: 'Membership' },
-  { href: '#about', label: 'About Us' },
-  { href: '#reviews', label: 'Reviews' },
-  { href: '#contact', label: 'Contact' },
-];
 
 const plans = [
   {
@@ -108,23 +91,9 @@ const testimonials = [
   },
 ];
 
-const CONTACT_FORM_ENDPOINT = (import.meta.env.VITE_CONTACT_FORM_ENDPOINT || '').trim();
-const CONTACT_RECEIVER_EMAIL = (import.meta.env.VITE_CONTACT_RECEIVER_EMAIL || '').trim();
-
 export default function LandingPage() {
-  const [form, setForm] = useState({ name: '', email: '', message: '' });
-  const [contactErrors, setContactErrors] = useState({});
-  const [sending, setSending] = useState(false);
-  const [contactNotice, setContactNotice] = useState('');
   const [gymQuery, setGymQuery] = useState('');
   const [selectedGymId, setSelectedGymId] = useState('');
-  const [visibleSections, setVisibleSections] = useState({
-    locations: false,
-    membership: false,
-    about: false,
-    reviews: false,
-    contact: false,
-  });
   const sectionRefs = useRef({});
   const branchRefs = useRef({});
 
@@ -138,32 +107,6 @@ export default function LandingPage() {
       return name.includes(term) || address.includes(term);
     });
   }, [gymQuery]);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-
-          const key = entry.target.dataset.reveal;
-          if (!key) return;
-
-          setVisibleSections((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
-          observer.unobserve(entry.target);
-        });
-      },
-      {
-        threshold: 0.2,
-        rootMargin: '0px 0px -8% 0px',
-      }
-    );
-
-    Object.values(sectionRefs.current).forEach((node) => {
-      if (node) observer.observe(node);
-    });
-
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     if (!selectedGymId) return;
@@ -195,121 +138,6 @@ export default function LandingPage() {
 
   const setSectionRef = (key) => (node) => {
     sectionRefs.current[key] = node;
-  };
-
-  const revealClass = (key) =>
-    visibleSections[key]
-      ? 'opacity-100 translate-y-0'
-      : 'opacity-0 translate-y-8';
-
-  const revealStyle = (key, delay = 0) => ({
-    transitionProperty: 'opacity, transform',
-    transitionDuration: '720ms',
-    transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-    transitionDelay: visibleSections[key] ? `${delay}ms` : '0ms',
-  });
-
-  const handleChange = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-    setContactErrors((prev) => ({ ...prev, [key]: '' }));
-    setContactNotice('');
-  };
-
-  const validateContactForm = () => {
-    const errors = {};
-    const name = form.name.trim();
-    const email = form.email.trim();
-    const message = form.message.trim();
-
-    if (!name) errors.name = 'Enter your name.';
-    if (!email) {
-      errors.email = 'Enter your email.';
-    } else if (!validateEmail(email)) {
-      errors.email = 'Enter a valid email address.';
-    }
-    if (!message) errors.message = 'Tell us how we can help.';
-
-    setContactErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!validateContactForm()) return;
-
-    const name = form.name.trim();
-    const email = form.email.trim();
-    const message = form.message.trim();
-
-    const triggerMailFallback = () => {
-      if (!CONTACT_RECEIVER_EMAIL || CONTACT_RECEIVER_EMAIL.includes('your-email@example.com')) {
-        return false;
-      }
-
-      const subject = encodeURIComponent(`New Gym Inquiry From ${name}`);
-      const body = encodeURIComponent(
-        `Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`
-      );
-      window.location.href = `mailto:${CONTACT_RECEIVER_EMAIL}?subject=${subject}&body=${body}`;
-      return true;
-    };
-
-    if (!CONTACT_FORM_ENDPOINT || CONTACT_FORM_ENDPOINT.includes('your_form_id')) {
-      const opened = triggerMailFallback();
-      if (opened) {
-        setContactNotice('Your email app is ready with this message addressed to our team.');
-        toast.success('Opened your email app to send this message.');
-      } else {
-        setContactNotice('Contact is not configured yet. Please email support@musclefactory.com directly.');
-        toast.error('Contact service is not configured yet.');
-      }
-      return;
-    }
-
-    setSending(true);
-    try {
-      const response = await fetch(CONTACT_FORM_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          name,
-          email,
-          message,
-          source: 'muscle-factory-landing-page',
-        }),
-      });
-
-      let result = null;
-      try {
-        result = await response.json();
-      } catch {
-        result = null;
-      }
-
-      if (!response.ok) {
-        const apiMessage = result?.errors?.[0]?.message || result?.error;
-        throw new Error(apiMessage || 'Failed to send message');
-      }
-
-      setForm({ name: '', email: '', message: '' });
-      setContactNotice('');
-      toast.success('Thanks! Your message has been sent.');
-    } catch (err) {
-      console.error('Contact submit error', err);
-      const opened = triggerMailFallback();
-      if (opened) {
-        setContactNotice('The form service is unavailable, so your email app is ready as a fallback.');
-        toast('Form service unavailable. Opened your email app instead.');
-      } else {
-        setContactNotice('We could not send your message. Please try again or email support@musclefactory.com.');
-        toast.error('Failed to send message. Please try again.');
-      }
-    } finally {
-      setSending(false);
-    }
   };
 
   return (
@@ -633,198 +461,19 @@ export default function LandingPage() {
 
         <ReviewsSection testimonials={testimonials} sectionRef={setSectionRef('reviews')} />
 
-        <section
-          id="contact"
-          data-reveal="contact"
-          ref={setSectionRef('contact')}
-          style={revealStyle('contact')}
-          className={`scroll-mt-28 rounded-3xl border border-slate-200 bg-white p-7 shadow-lg shadow-slate-200/70 transition-all transform-gpu ${revealClass('contact')}`}
-        >
-          <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Contact</p>
-              <h2 className="mt-2 text-3xl font-bold text-slate-900">Talk To Our Team</h2>
-              <p className="mt-3 text-slate-600">
-                Want a guided walkthrough for your gym or coaching team? Send a message and we will get back to you.
-              </p>
-              <div className="mt-6 space-y-3 text-sm text-slate-700">
-                <p className="inline-flex items-center gap-2">
-                  <FaEnvelope className="text-red-600" /> support@musclefactory.com
-                </p> <br></br>
-                <p className="inline-flex items-center gap-2">
-                  <FaPhoneAlt className="text-red-600" /> +63 999 123 4567
-                </p> <br></br>
-                <p className="inline-flex items-center gap-2">
-                  <FaRegClock className="text-red-600" /> Mon-Sat, 8:00 AM - 10:00 PM
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div>
-                <label htmlFor="contact-name" className="mb-1 block text-sm font-medium text-slate-700">Name</label>
-                <input
-                  id="contact-name"
-                  type="text"
-                  value={form.name}
-                  onChange={(e) => handleChange('name', e.target.value)}
-                  aria-invalid={Boolean(contactErrors.name)}
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
-                  placeholder="Your full name"
-                  required
-                />
-                {contactErrors.name && <p className="mt-1 text-sm text-red-600">{contactErrors.name}</p>}
-              </div>
-
-              <div>
-                <label htmlFor="contact-email" className="mb-1 block text-sm font-medium text-slate-700">Email</label>
-                <input
-                  id="contact-email"
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => handleChange('email', e.target.value)}
-                  aria-invalid={Boolean(contactErrors.email)}
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
-                  placeholder="name@company.com"
-                  required
-                />
-                {contactErrors.email && <p className="mt-1 text-sm text-red-600">{contactErrors.email}</p>}
-              </div>
-
-              <div>
-                <label htmlFor="contact-message" className="mb-1 block text-sm font-medium text-slate-700">Message</label>
-                <textarea
-                  id="contact-message"
-                  value={form.message}
-                  onChange={(e) => handleChange('message', e.target.value)}
-                  aria-invalid={Boolean(contactErrors.message)}
-                  className="min-h-28 w-full rounded-xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-200"
-                  placeholder="Tell us what you need help with"
-                  required
-                />
-                {contactErrors.message && <p className="mt-1 text-sm text-red-600">{contactErrors.message}</p>}
-              </div>
-
-              <button
-                type="submit"
-                disabled={sending}
-                className="inline-flex items-center gap-2 rounded-full bg-red-700 px-6 py-3 text-sm font-semibold text-white transition-all duration-300 hover:-translate-y-0.5 hover:bg-red-800 disabled:opacity-70"
-              >
-                {sending ? 'Sending...' : 'Send Message'}
-                <FaArrowRight className="text-xs" />
-              </button>
-              {contactNotice && <p className="text-sm text-slate-600" role="status">{contactNotice}</p>}
-            </form>
-          </div>
-        </section>
+        <ContactSection sectionRef={setSectionRef('contact')} />
       </main>
 
-      <footer className="border-t border-slate-800 bg-slate-950 text-slate-200">
-        <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-          <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-4">
-              <img src={landingLogo} alt="Muscle Factory" className="h-12 w-auto" />
-              <p className="text-sm leading-relaxed text-slate-400">
-                Performance-focused coaching software for teams that want cleaner data, better accountability,
-                and stronger client outcomes.
-              </p>
-              <Link
-                to="/register"
-                className="inline-flex items-center gap-2 text-sm font-semibold text-red-300 transition-colors duration-300 hover:text-red-200"
-              >
-                Start your membership
-                <FaArrowRight className="text-xs" />
-              </Link>
-            </div>
-
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-400">Quick Links</h3>
-              <ul className="mt-4 space-y-2 text-sm text-slate-300">
-                {navLinks.map((item) => (
-                  <li key={item.href}>
-                    <a href={item.href} className="transition-colors duration-300 hover:text-red-300">
-                      {item.label}
-                    </a>
-                  </li>
-                ))}
-                <li>
-                  <Link to="/login" className="transition-colors duration-300 hover:text-red-300">
-                    My Account
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-400">Memberships</h3>
-              <ul className="mt-4 space-y-2 text-sm text-slate-300">
-                {plans.map((plan) => (
-                  <li key={plan.name} className="flex items-center justify-between">
-                    <span>{plan.name}</span>
-                    <span className="text-red-300">{plan.price}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-400">Contact</h3>
-              <ul className="mt-4 space-y-3 text-sm text-slate-300">
-                <li className="inline-flex items-center gap-2">
-                  <FaEnvelope className="text-red-400" /> support@musclefactory.com
-                </li>
-                <li className="inline-flex items-center gap-2">
-                  <FaPhoneAlt className="text-red-400" /> +63 999 123 4567
-                </li>
-                <li className="inline-flex items-center gap-2">
-                  <FaRegClock className="text-red-400" /> Mon-Fri, 8:00 AM - 6:00 PM
-                </li>
-              </ul>
-
-              <p className="mt-5 text-sm font-semibold uppercase tracking-widest text-slate-400">Follow Us</p>
-              <div className="mt-3 flex items-center gap-3 text-slate-300">
-                <a
-                  href="#"
-                  aria-label="Facebook"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
-                >
-                  <FaFacebookF size={14} />
-                </a>
-                <a
-                  href="#"
-                  aria-label="Instagram"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
-                >
-                  <FaInstagram size={15} />
-                </a>
-                <a
-                  href="#"
-                  aria-label="TikTok"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
-                >
-                  <FaTiktok size={14} />
-                </a>
-                <a
-                  href="#"
-                  aria-label="LinkedIn"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:border-red-400 hover:text-red-300 transition-colors"
-                >
-                  <FaLinkedinIn size={14} />
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-10 flex flex-col gap-3 border-t border-slate-800 pt-6 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
-            <p>© {new Date().getFullYear()} Muscle Factory. All rights reserved.</p>
-            <div className="flex items-center gap-4">
-              <a href="#contact" className="transition-colors duration-300 hover:text-red-300">Support</a>
-              <a href="/legal/terms-and-privacy" className="transition-colors duration-300 hover:text-red-300">Privacy</a>
-              <a href="/legal/terms-and-privacy" className="transition-colors duration-300 hover:text-red-300">Terms</a>
-            </div>
-          </div>
-        </div>
-      </footer>
+      <FooterSection
+        logoSrc={landingLogo}
+        plans={plans}
+        gymCount={gymLocations.length}
+        contactInfo={{
+          email: 'support@musclefactory.com',
+          phone: '+63 999 123 4567',
+          hours: 'Mon-Sat, 8:00 AM - 10:00 PM',
+        }}
+      />
     </div>
   );
 }

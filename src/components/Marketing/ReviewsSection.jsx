@@ -9,6 +9,7 @@ function getInitials(name) {
   if (!name) return '';
   const parts = String(name)
     .trim()
+    .replace(/^coach\s+/i, '')
     .split(/\s+/)
     .filter(Boolean);
   if (parts.length === 0) return '';
@@ -87,7 +88,7 @@ export default function ReviewsSection({ testimonials = [], sectionRef }) {
           <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-tight text-slate-900 sm:text-4xl lg:text-[2.65rem]">
             What Members And <span className="text-red-600">Coaches Say</span>
           </h2>
-          <p className="mt-3 max-w-2xl text-sm text-slate-600 sm:text-base">
+          <p className="mt-3 max-w-3xl text-sm text-slate-600 sm:text-base">
             Real feedback from users who rely on Muscle Factory daily for coaching decisions and progress tracking.
           </p>
         </div>
