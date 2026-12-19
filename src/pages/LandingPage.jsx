@@ -10,9 +10,7 @@ import {
   FaInstagram,
   FaLinkedinIn,
   FaPhoneAlt,
-  FaQuoteLeft,
   FaRegClock,
-  FaStar,
 } from 'react-icons/fa';
 import { FaTiktok } from 'react-icons/fa6';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
@@ -25,6 +23,7 @@ import PlatformShowcase from '../components/Marketing/PlatformShowcase';
 import FeatureCarousel from '../components/Marketing/FeatureCarousel';
 import MembershipSection from '../components/Marketing/MembershipSection';
 import AboutSection from '../components/Marketing/AboutSection';
+import ReviewsSection from '../components/Marketing/ReviewsSection';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -126,16 +125,8 @@ export default function LandingPage() {
     reviews: false,
     contact: false,
   });
-  const [testimonialIndex, setTestimonialIndex] = useState(0);
-  const [testimonialPaused, setTestimonialPaused] = useState(false);
-  const [draggingTestimonials, setDraggingTestimonials] = useState(false);
-  const [testimonialDragOffset, setTestimonialDragOffset] = useState(0);
-  const [visibleTestimonialsCount, setVisibleTestimonialsCount] = useState(3);
-  const testimonialDragStartRef = useRef(0);
   const sectionRefs = useRef({});
   const branchRefs = useRef({});
-
-  const maxCarouselIndex = Math.max(testimonials.length - visibleTestimonialsCount, 0);
 
   const filteredGyms = useMemo(() => {
     const term = gymQuery.trim().toLowerCase();
@@ -173,41 +164,6 @@ export default function LandingPage() {
 
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (draggingTestimonials || testimonials.length <= 1 || testimonialPaused) return;
-
-    if (maxCarouselIndex <= 0) return;
-
-    const interval = setInterval(() => {
-      setTestimonialIndex((prev) => (prev >= maxCarouselIndex ? 0 : prev + 1));
-    }, 5000);
-
-    return () => clearInterval(interval);
-  }, [draggingTestimonials, maxCarouselIndex, testimonialPaused]);
-
-  useEffect(() => {
-    const updateVisibleCount = () => {
-      if (window.innerWidth < 768) {
-        setVisibleTestimonialsCount(1);
-      } else if (window.innerWidth < 1280) {
-        setVisibleTestimonialsCount(2);
-      } else {
-        setVisibleTestimonialsCount(3);
-      }
-    };
-
-    updateVisibleCount();
-    window.addEventListener('resize', updateVisibleCount);
-
-    return () => window.removeEventListener('resize', updateVisibleCount);
-  }, []);
-
-  useEffect(() => {
-    if (testimonialIndex > maxCarouselIndex) {
-      setTestimonialIndex(maxCarouselIndex);
-    }
-  }, [testimonialIndex, maxCarouselIndex]);
 
   useEffect(() => {
     if (!selectedGymId) return;
@@ -252,45 +208,6 @@ export default function LandingPage() {
     transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
     transitionDelay: visibleSections[key] ? `${delay}ms` : '0ms',
   });
-
-  const goToNextTestimonial = () => {
-    setTestimonialIndex((prev) => (prev >= maxCarouselIndex ? 0 : prev + 1));
-  };
-
-  const goToPreviousTestimonial = () => {
-    setTestimonialIndex((prev) => (prev <= 0 ? maxCarouselIndex : prev - 1));
-  };
-
-  const handleTestimonialPointerDown = (event) => {
-    testimonialDragStartRef.current = event.clientX;
-    setDraggingTestimonials(true);
-    setTestimonialDragOffset(0);
-
-    if (event.currentTarget.setPointerCapture) {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-
-  const handleTestimonialPointerMove = (event) => {
-    if (!draggingTestimonials) return;
-
-    const delta = event.clientX - testimonialDragStartRef.current;
-    setTestimonialDragOffset(Math.max(-180, Math.min(180, delta)));
-  };
-
-  const handleTestimonialPointerEnd = () => {
-    if (!draggingTestimonials) return;
-
-    const threshold = 80;
-    if (testimonialDragOffset <= -threshold) {
-      goToNextTestimonial();
-    } else if (testimonialDragOffset >= threshold) {
-      goToPreviousTestimonial();
-    }
-
-    setDraggingTestimonials(false);
-    setTestimonialDragOffset(0);
-  };
 
   const handleChange = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -714,98 +631,7 @@ export default function LandingPage() {
           sectionRef={setSectionRef('about')}
         />
 
-        <section
-          id="reviews"
-          data-reveal="reviews"
-          ref={setSectionRef('reviews')}
-          style={revealStyle('reviews')}
-          className={`scroll-mt-28 rounded-3xl border border-slate-200 bg-gradient-to-b from-white to-rose-50/40 p-7 shadow-lg shadow-slate-200/70 transition-all transform-gpu ${revealClass('reviews')}`}
-        >
-          <div className="space-y-7">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Reviews</p>
-                <h2 className="mt-2 text-3xl font-bold text-slate-900">What Members And Coaches Say</h2>
-                <p className="mt-2 max-w-2xl text-slate-600">
-                  Real feedback from users who rely on Muscle Factory daily for coaching decisions and progress tracking.
-                </p>
-              </div>
-
-            </div>
-
-            <div className="space-y-4">
-              <div
-                className="overflow-hidden select-none"
-                onPointerDown={handleTestimonialPointerDown}
-                onPointerMove={handleTestimonialPointerMove}
-                onPointerUp={handleTestimonialPointerEnd}
-                onPointerCancel={handleTestimonialPointerEnd}
-                onMouseEnter={() => setTestimonialPaused(true)}
-                onMouseLeave={() => setTestimonialPaused(false)}
-                onFocusCapture={() => setTestimonialPaused(true)}
-                onBlurCapture={() => setTestimonialPaused(false)}
-                style={{ touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none', MozUserSelect: 'none' }}
-              >
-                <div
-                  className={`flex ${draggingTestimonials ? '' : 'transition-transform duration-500 ease-out'}`}
-                  style={{
-                    transform: `translateX(calc(${-testimonialIndex * (100 / visibleTestimonialsCount)}% + ${testimonialDragOffset}px))`,
-                  }}
-                >
-                  {testimonials.map((testimonial) => (
-                    <article
-                      key={testimonial.name}
-                      className="p-2 md:p-3"
-                      style={{
-                        width: `${100 / visibleTestimonialsCount}%`,
-                        flex: `0 0 ${100 / visibleTestimonialsCount}%`,
-                      }}
-                    >
-                      <div className="h-full rounded-2xl border border-slate-200 bg-white p-5 md:p-6 shadow-sm shadow-slate-200/60">
-                        <div className="mb-3 flex items-center justify-between">
-                          <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-red-100 text-red-700">
-                            <FaQuoteLeft size={14} />
-                          </span>
-                          <div className="inline-flex items-center gap-1 text-red-600">
-                            {[...Array(5)].map((_, idx) => (
-                              <FaStar key={`${testimonial.name}-${idx}`} size={12} />
-                            ))}
-                          </div>
-                        </div>
-
-                        <p className="text-sm leading-relaxed text-slate-700 md:text-base">"{testimonial.quote}"</p>
-
-                        <div className="mt-5 border-t border-slate-100 pt-3">
-                          <p className="text-sm font-semibold text-slate-900">{testimonial.name}</p>
-                          <p className="text-xs text-slate-500">{testimonial.role}</p>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-center gap-2">
-                {Array.from({ length: maxCarouselIndex + 1 }, (_, index) => (
-                  <button
-                    key={`testimonial-step-${index}`}
-                    type="button"
-                    onClick={() => setTestimonialIndex(index)}
-                    className={`h-2.5 rounded-full transition-all duration-300 ${
-                      index === testimonialIndex ? 'w-6 bg-red-700' : 'w-2.5 bg-red-200 hover:bg-red-300'
-                    }`}
-                    aria-label={`View testimonial group ${index + 1}`}
-                    aria-current={index === testimonialIndex ? 'true' : undefined}
-                  />
-                ))}
-              </div>
-
-              <p className="text-center text-xs uppercase tracking-widest text-slate-500">
-                Swipe or drag to browse reviews
-              </p>
-            </div>
-          </div>
-        </section>
+        <ReviewsSection testimonials={testimonials} sectionRef={setSectionRef('reviews')} />
 
         <section
           id="contact"

@@ -21,12 +21,24 @@ const PILLARS = [
     title: 'Data-Driven Planning',
     copy: 'Track goals, calories, and long-term progress with clarity.',
     Icon: Target,
+    detailLabel: 'Included Modules',
+    details: [
+      'Mifflin-St Jeor calorie targets',
+      'Daily food & macro logging',
+      'Weekly progress trend tracking',
+    ],
   },
   {
     index: '02',
     title: 'Coach + Client Sync',
     copy: 'Centralized records so everyone works from one source of truth.',
     Icon: Users,
+    detailLabel: 'Shared Workspace',
+    details: [
+      'Active client profile switching',
+      'Centralized goal & log updates',
+      'Consistent phase check-ins',
+    ],
   },
 ];
 
@@ -46,7 +58,7 @@ const PILLAR_CARD_CLASS =
   'h-full rounded-3xl border border-slate-200/90 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-slate-300 hover:shadow-lg hover:shadow-slate-900/[0.05]';
 
 function PillarCard({ pillar }) {
-  const { index, title, copy, Icon: PillarIcon } = pillar;
+  const { index, title, copy, Icon: PillarIcon, detailLabel, details } = pillar;
 
   return (
     <MagicCard
@@ -68,6 +80,25 @@ function PillarCard({ pillar }) {
         </div>
         <h3 className="mt-5 text-lg font-bold tracking-tight text-slate-900">{title}</h3>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">{copy}</p>
+
+        <div className="mt-auto pt-6">
+          <div className="border-t border-slate-100 pt-4">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+              {detailLabel}
+            </p>
+            <ul className="mt-3 space-y-2">
+              {details.map((detail) => (
+                <li key={detail} className="flex items-start gap-2.5 text-xs text-slate-600 sm:text-[13px]">
+                  <span
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+                    aria-hidden="true"
+                  />
+                  <span>{detail}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
       </div>
     </MagicCard>
   );
