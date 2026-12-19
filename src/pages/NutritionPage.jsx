@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
+import { useTheme } from '../context/useTheme';
 import {
   saveNutritionLog,
   getNutritionLogs,
@@ -16,17 +17,58 @@ import {
   createNotification,
 } from '../services/firestoreService';
 import { validateNutritionLog } from '../utils/validators';
-import { formatNumber, todayString } from '../utils/formatters';
+import { formatNumber } from '../utils/formatters';
 import { calculateAll } from '../utils/calculators';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import DatePicker from '../components/ui/DatePicker';
 import { HiOutlineCheck, HiOutlineTrash, HiOutlineX } from 'react-icons/hi';
+import { RefreshCw } from 'lucide-react';
+import { motion as Motion, useReducedMotion } from 'motion/react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 
 const ADMIN_SYNC_INTERVAL_MS = 15000;
 const MEMBER_SYNC_INTERVAL_MS = 20000;
 const NUTRITION_SYNC_SIGNAL_KEY = 'nutrition_sync_signal';
 const EMPTY_TARGET_MACROS = { protein: 0, carbs: 0, fats: 0 };
+
+const parseLocalYMD = (value) => {
+  if (typeof value !== 'string') return null;
+  const parts = value.split('-').map((part) => Number(part));
+  if (parts.length !== 3 || parts.some((p) => !Number.isFinite(p))) return null;
+  const [year, month, day] = parts;
+  if (month < 1 || month > 12 || day < 1) return null;
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return date;
+};
+
+const formatLocalYMD = (date) => {
+  if (!date) return '';
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const localToday = () => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+const localTodayYMD = () => formatLocalYMD(localToday());
+
+const friendlyLocalDate = (raw) => {
+  const date = parseLocalYMD(raw);
+  if (!date) return String(raw);
+  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+};
+
+const shortLocalDate = (raw) => {
+  const date = parseLocalYMD(raw);
+  if (!date) return String(raw);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
 
 const toTimestampMs = (value) => {
   if (!value) return 0;
@@ -97,15 +139,99 @@ const resolveTargetsFromGoalAndProfile = (goalData, profileData) => {
   return { targetCalories, targetMacros };
 };
 
+function MacroSummaryCard({
+  title,
+  subtitle,
+  summary,
+  targetCalories,
+  targetMacros,
+  count,
+  progressPct,
+  overTarget,
+  onClear,
+  isDark,
+  placeholder = false,
+}) {
+  const fillUnder = isDark ? '#e4e4e7' : '#1e293b';
+  const fillOver = isDark ? '#ef4444' : '#dc2626';
+  const remaining = targetCalories - summary.totalCalories;
+  const remainingOnTrack = remaining >= 0;
+
+  return (
+    <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-text-primary mb-1">{title}</h2>
+          <p className="text-xs text-text-muted">{subtitle}</p>
+        </div>
+        {onClear ? (
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-lg bg-surface border border-border-default px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
+          <p className="text-text-muted text-xs">Calories</p>
+          <p className="mt-0.5 text-xl font-bold tabular-nums text-text-primary">{placeholder ? '—' : formatNumber(summary.totalCalories)}</p>
+          <p className="text-xs text-text-muted tabular-nums">/ {placeholder ? '—' : formatNumber(targetCalories)}</p>
+        </div>
+        <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
+          <p className="text-text-muted text-xs">Protein</p>
+          <p className="mt-0.5 text-xl font-bold tabular-nums text-text-primary">{placeholder ? '—' : `${formatNumber(summary.protein)}g`}</p>
+          <p className="text-xs text-text-muted tabular-nums">{placeholder ? '—' : `Target ${formatNumber(targetMacros.protein || 0)}g`}</p>
+        </div>
+        <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
+          <p className="text-text-muted text-xs">Carbs</p>
+          <p className="mt-0.5 text-xl font-bold tabular-nums text-text-primary">{placeholder ? '—' : `${formatNumber(summary.carbs)}g`}</p>
+          <p className="text-xs text-text-muted tabular-nums">{placeholder ? '—' : `Target ${formatNumber(targetMacros.carbs || 0)}g`}</p>
+        </div>
+        <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
+          <p className="text-text-muted text-xs">Fats</p>
+          <p className="mt-0.5 text-xl font-bold tabular-nums text-text-primary">{placeholder ? '—' : `${formatNumber(summary.fats)}g`}</p>
+          <p className="text-xs text-text-muted tabular-nums">{placeholder ? '—' : `Target ${formatNumber(targetMacros.fats || 0)}g`}</p>
+        </div>
+        <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
+          <p className="text-text-muted text-xs">Remaining</p>
+          <p className={`mt-0.5 text-xl font-bold tabular-nums ${placeholder ? 'text-text-muted' : remainingOnTrack ? 'text-success' : 'text-danger'}`}>
+            {placeholder ? '—' : formatNumber(remaining)} kcal
+          </p>
+          <p className="text-xs text-text-muted tabular-nums">{placeholder ? '—' : `${count} ${count === 1 ? 'entry' : 'entries'}`}</p>
+        </div>
+      </div>
+      <div className="mt-4">
+        <div className="h-2.5 bg-surface-muted rounded-full overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${overTarget ? '' : ''}`}
+            style={{
+              width: `${targetCalories > 0 ? Math.min((summary.totalCalories / targetCalories) * 100, 100) : 0}%`,
+              backgroundColor: overTarget ? fillOver : fillUnder,
+            }}
+          />
+        </div>
+        <p className="text-xs text-text-muted mt-1 text-right tabular-nums">
+          {targetCalories > 0 ? `${progressPct}% of target` : '0% of target'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function NutritionPage() {
   const { user, isAdmin } = useAuth();
+  const { theme } = useTheme();
   const { activeUserId } = useActiveUser();
   const [logs, setLogs] = useState([]);
   const [goal, setGoal] = useState(null);
   const [profileSnapshot, setProfileSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ date: todayString(), protein: '', carbs: '', fats: '' });
+  const [form, setForm] = useState({ date: localTodayYMD(), protein: '', carbs: '', fats: '' });
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, logDate: '' });
   const [deleting, setDeleting] = useState(false);
   const [reviewingId, setReviewingId] = useState(null);
@@ -114,11 +240,26 @@ export default function NutritionPage() {
   const [clearingAll, setClearingAll] = useState(false);
   const [selectedClientSummary, setSelectedClientSummary] = useState(null);
   const [selectedClientSummaryLoading, setSelectedClientSummaryLoading] = useState(false);
+  const [formErrors, setFormErrors] = useState({ date: '', protein: '', carbs: '', fats: '' });
+  const proteinRef = useRef(null);
+  const carbsRef = useRef(null);
+  const fatsRef = useRef(null);
   const lastLinkedSyncAtRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lastFetchAtRef = useRef(0);
 
   const currentUserId = activeUserId || user?.uid;
   const isClientView = !!activeUserId && activeUserId !== user?.uid;
   const showAdminOverview = isAdmin && !isClientView && !!user?.uid;
+  const isDark = theme === 'dark';
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const broadcastNutritionSync = () => {
     if (typeof window === 'undefined') return;
@@ -145,10 +286,17 @@ export default function NutritionPage() {
     }
   }, [isAdmin, user?.uid]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
     if (!currentUserId) return;
+    if (inFlightRef.current) return;
 
-    setLoading(true);
+    inFlightRef.current = true;
+
+    if (!silent) {
+      if (mountedRef.current) setLoading(true);
+    } else if (mountedRef.current) {
+      setIsSyncing(true);
+    }
 
     try {
       if (showAdminOverview) {
@@ -186,6 +334,7 @@ export default function NutritionPage() {
               : ownerNameById[entry.userId] || entry.email || 'Client',
         }));
 
+        if (!mountedRef.current) return;
         setLogs(enrichedLogs.reverse());
         setGoal(goalData);
         setProfileSnapshot(profileData);
@@ -195,14 +344,22 @@ export default function NutritionPage() {
           getUserGoal(currentUserId),
           resolveProfileSnapshot(currentUserId),
         ]);
+        if (!mountedRef.current) return;
         setLogs(logData.reverse());
         setGoal(goalData);
         setProfileSnapshot(profileData);
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Failed to load nutrition logs');
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) {
+        if (!silent) {
+          setLoading(false);
+        } else {
+          setIsSyncing(false);
+        }
+      }
     }
   }, [currentUserId, resolveProfileSnapshot, showAdminOverview, user?.displayName, user?.email, user?.uid]);
 
@@ -214,21 +371,25 @@ export default function NutritionPage() {
     const intervalMs = showAdminOverview ? ADMIN_SYNC_INTERVAL_MS : MEMBER_SYNC_INTERVAL_MS;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      fetchData();
+      fetchData({ silent: true });
     }, intervalMs);
 
     const handleVisibilitySync = () => {
       if (document.visibilityState !== 'visible') return;
-      fetchData();
+      if (Date.now() - lastFetchAtRef.current < 5000) return;
+      lastFetchAtRef.current = Date.now();
+      fetchData({ silent: true });
     };
 
     const handleWindowFocus = () => {
-      fetchData();
+      if (Date.now() - lastFetchAtRef.current < 5000) return;
+      lastFetchAtRef.current = Date.now();
+      fetchData({ silent: true });
     };
 
     const handleStorageSync = (event) => {
       if (event.key !== NUTRITION_SYNC_SIGNAL_KEY || !event.newValue) return;
-      fetchData();
+      fetchData({ silent: true });
     };
 
     document.addEventListener('visibilitychange', handleVisibilitySync);
@@ -256,15 +417,47 @@ export default function NutritionPage() {
       ? sanitizeMacroValue(name, value)
       : value;
     setForm((p) => ({ ...p, [name]: sanitizedValue }));
+    setFormErrors((prev) => ({ ...prev, [name]: '' }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+
     const protein = Number(form.protein) || 0;
     const carbs = Number(form.carbs) || 0;
     const fats = Number(form.fats) || 0;
+
+    const errors = { date: '', protein: '', carbs: '', fats: '' };
+    const dateObj = parseLocalYMD(form.date);
+    if (!dateObj) {
+      errors.date = 'Enter a valid date (YYYY-MM-DD)';
+    } else if (dateObj > localToday()) {
+      errors.date = 'Date cannot be in the future';
+    }
+    if (!form.protein) errors.protein = 'Enter protein (g)';
+    if (!form.carbs) errors.carbs = 'Enter carbs (g)';
+    if (!form.fats) errors.fats = 'Enter fats (g)';
+
     const errs = validateNutritionLog({ protein, carbs, fats });
-    if (Object.keys(errs).length) return toast.error(Object.values(errs)[0]);
+    if (errs.protein) errors.protein = errors.protein || errs.protein;
+    if (errs.carbs) errors.carbs = errors.carbs || errs.carbs;
+    if (errs.fats) errors.fats = errors.fats || errs.fats;
+
+    if (errors.date || errors.protein || errors.carbs || errors.fats) {
+      setFormErrors(errors);
+      if (errors.date) {
+        document.getElementById('nutrition-date')?.focus();
+      } else if (errors.protein) {
+        proteinRef.current?.focus();
+      } else if (errors.carbs) {
+        carbsRef.current?.focus();
+      } else {
+        fatsRef.current?.focus();
+      }
+      return;
+    }
+    setFormErrors({ date: '', protein: '', carbs: '', fats: '' });
 
     const totalCalories = protein * 4 + carbs * 4 + fats * 9;
 
@@ -285,8 +478,8 @@ export default function NutritionPage() {
       });
       broadcastNutritionSync();
       toast.success('Nutrition log saved!');
-      setForm({ date: todayString(), protein: '', carbs: '', fats: '' });
-      await fetchData();
+      setForm({ date: localTodayYMD(), protein: '', carbs: '', fats: '' });
+      await fetchData({ silent: true });
     } catch {
       toast.error('Failed to save');
     } finally {
@@ -305,10 +498,10 @@ export default function NutritionPage() {
       broadcastNutritionSync();
       toast.success('Nutrition log deleted!');
       setDeleteModal({ open: false, logId: null, logDate: '' });
-      await fetchData();
-    } catch (err) {
+      await fetchData({ silent: true });
+    } catch {
       toast.error('Failed to delete');
-      console.error(err);
+      console.error('Failed to delete nutrition log');
     } finally {
       setDeleting(false);
     }
@@ -332,10 +525,10 @@ export default function NutritionPage() {
   ];
 
   const reviewStatusClass = (status) => {
-    if (status === 'admin') return 'bg-slate-100 text-slate-700';
-    if (status === 'approved') return 'bg-emerald-100 text-emerald-700';
-    if (status === 'rejected') return 'bg-rose-100 text-rose-700';
-    return 'bg-amber-100 text-amber-700';
+    if (status === 'admin') return 'bg-[rgba(148,163,184,0.14)] text-text-secondary border border-border-subtle';
+    if (status === 'approved') return 'bg-[rgba(16,185,129,0.14)] text-emerald-600 border border-transparent';
+    if (status === 'rejected') return 'bg-[rgba(239,68,68,0.14)] text-red-600 border border-transparent';
+    return 'bg-[rgba(245,158,11,0.14)] text-amber-600 border border-transparent';
   };
 
   const handleReviewAction = async (logEntry, reviewStatus) => {
@@ -386,8 +579,8 @@ export default function NutritionPage() {
       toast.success(
         reviewStatus === 'approved' ? 'Nutrition log approved' : reviewStatus === 'rejected' ? 'Nutrition log rejected' : 'Nutrition log set to pending'
       );
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Failed to update nutrition review');
       toast.error('Failed to update nutrition review status');
     } finally {
       setReviewingId(null);
@@ -422,16 +615,16 @@ export default function NutritionPage() {
 
       setClearLogsStep(0);
       broadcastNutritionSync();
-      await fetchData();
-    } catch (err) {
+      await fetchData({ silent: true });
+    } catch {
       toast.error('Failed to clear logs');
-      console.error(err);
+      console.error('Failed to clear nutrition logs');
     } finally {
       setClearingAll(false);
     }
   };
 
-  const todayDate = todayString();
+  const todayDate = localTodayYMD();
   const todayEntries = logs.filter((l) => l.date === todayDate);
 
   const summarizeEntries = (entries) =>
@@ -469,7 +662,6 @@ export default function NutritionPage() {
   };
 
   const selectedClientTargetCal = toNumber(selectedClientSummaryTargets.targetCalories, 0);
-  const selectedClientRemainingCalories = selectedClientTargetCal - selectedClientTodaySummary.totalCalories;
   const selectedClientProgressPct =
     selectedClientTargetCal > 0 ? Math.round((selectedClientTodaySummary.totalCalories / selectedClientTargetCal) * 100) : 0;
 
@@ -499,8 +691,8 @@ export default function NutritionPage() {
         name: getEntryOwnerName(entry),
         targets,
       });
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Failed to load client summary');
       setSelectedClientSummary({
         userId: selectedUserId,
         name: getEntryOwnerName(entry),
@@ -519,415 +711,444 @@ export default function NutritionPage() {
     setSelectedClientSummary(null);
   };
 
+  const handleManualRefresh = () => {
+    if (inFlightRef.current) return;
+    lastFetchAtRef.current = Date.now();
+    fetchData({ silent: true });
+  };
+
   const inputClass =
-    'w-full px-4 py-3 rounded-lg bg-rose-50 border border-red-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-400 focus:border-transparent';
+    'w-full px-4 py-3 rounded-lg bg-surface border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15';
+
+  const proteinPreview = Number(form.protein) || 0;
+  const carbsPreview = Number(form.carbs) || 0;
+  const fatsPreview = Number(form.fats) || 0;
+  const previewKcal = proteinPreview * 4 + carbsPreview * 4 + fatsPreview * 9;
+
+  const macroColors =
+    isDark
+      ? { protein: '#ef4444', carbs: '#e2e8f0', fats: '#f59e0b' }
+      : { protein: '#dc2626', carbs: '#1e293b', fats: '#d97706' };
+
+  const spanYears = new Set(logs.map((e) => parseLocalYMD(e.date)?.getFullYear()).filter(Boolean));
+  const multiYear = spanYears.size > 1;
+  const chartTick = (raw) => (multiYear ? friendlyLocalDate(raw) : shortLocalDate(raw));
+
+  const CustomTooltip = ({ active, payload, label }) => {
+    if (!active || !payload || payload.length === 0) return null;
+    const entry = payload[0]?.payload;
+    const total = Number(entry?.totalCalories) || 0;
+    const proteinVal = Number(entry?.protein) || 0;
+    const carbsVal = Number(entry?.carbs) || 0;
+    const fatsVal = Number(entry?.fats) || 0;
+    const showOwner = showAdminOverview && entry?.userId && entry.userId !== user?.uid;
+    return (
+      <div
+        className={`rounded-lg border p-3 text-xs shadow-lg ${
+          isDark ? 'bg-[#09090d] border-[rgba(255,255,255,0.09)]' : 'bg-white border-[#e2e8f0]'
+        }`}
+      >
+        <p className="font-medium tabular-nums text-text-primary">{friendlyLocalDate(label)}</p>
+        {showOwner ? <p className="mt-0.5 text-text-muted tabular-nums">{getEntryOwnerName(entry)}</p> : null}
+        <ul className="mt-1 space-y-0.5">
+          <li className="tabular-nums text-text-secondary">Protein: {formatNumber(proteinVal)}g</li>
+          <li className="tabular-nums text-text-secondary">Carbs: {formatNumber(carbsVal)}g</li>
+          <li className="tabular-nums text-text-secondary">Fats: {formatNumber(fatsVal)}g</li>
+        </ul>
+        <p className="mt-1.5 border-t border-border-subtle pt-1.5 font-semibold tabular-nums text-text-primary">
+          Total: {formatNumber(total)} kcal
+        </p>
+      </div>
+    );
+  };
+
+  const shouldReduce = useReducedMotion();
+  const fadeIn = (delay = 0) =>
+    shouldReduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 12 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.32, delay },
+        };
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold">Nutrition Log</h1>
-        <p className="text-slate-600 text-sm mt-1">
-          {showAdminOverview ? 'Track your macros and review client nutrition submissions' : 'Track your daily macros and calories'}
-        </p>
-      </div>
-
-      {/* Today summary */}
-      <div className={`grid gap-4 ${showAdminOverview ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
-        <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-          <h2 className="text-lg font-semibold mb-1">Today's Summary</h2>
-          <p className="text-xs text-slate-500 mb-3">{showAdminOverview ? 'Admin summary' : 'Your daily summary'}</p>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
-            <div>
-              <p className="text-slate-600 text-xs">Calories</p>
-              <p className="text-xl font-bold text-red-700">{formatNumber(currentUserTodaySummary.totalCalories)}</p>
-              <p className="text-xs text-slate-500">/ {formatNumber(targetCal)}</p>
-            </div>
-            <div>
-              <p className="text-slate-600 text-xs">Protein</p>
-              <p className="text-xl font-bold">{formatNumber(currentUserTodaySummary.protein)}g</p>
-              <p className="text-xs text-slate-500">Target {formatNumber(targetMacros.protein || 0)}g</p>
-            </div>
-            <div>
-              <p className="text-slate-600 text-xs">Carbs</p>
-              <p className="text-xl font-bold">{formatNumber(currentUserTodaySummary.carbs)}g</p>
-              <p className="text-xs text-slate-500">Target {formatNumber(targetMacros.carbs || 0)}g</p>
-            </div>
-            <div>
-              <p className="text-slate-600 text-xs">Fats</p>
-              <p className="text-xl font-bold">{formatNumber(currentUserTodaySummary.fats)}g</p>
-              <p className="text-xs text-slate-500">Target {formatNumber(targetMacros.fats || 0)}g</p>
-            </div>
-            <div>
-              <p className="text-slate-600 text-xs">Remaining</p>
-              <p className={`text-xl font-bold ${targetCal - currentUserTodaySummary.totalCalories >= 0 ? 'text-red-600' : 'text-red-400'}`}>
-                {formatNumber(targetCal - currentUserTodaySummary.totalCalories)} kcal
-              </p>
-              <p className="text-xs text-slate-500">{currentUserTodaySummary.count} {currentUserTodaySummary.count === 1 ? 'entry' : 'entries'}</p>
-            </div>
-          </div>
-          <div className="mt-4">
-            <div className="h-3 bg-rose-50 rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  currentUserTodaySummary.totalCalories > targetCal ? 'bg-red-500' : 'bg-indigo-500'
-                }`}
-                style={{ width: `${targetCal > 0 ? Math.min((currentUserTodaySummary.totalCalories / targetCal) * 100, 100) : 0}%` }}
-              />
-            </div>
-            <p className="text-xs text-slate-500 mt-1 text-right">
-              {targetCal > 0 ? `${Math.round((currentUserTodaySummary.totalCalories / targetCal) * 100)}% of target` : '0% of target'}
+      <Motion.div {...fadeIn(0)}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              {showAdminOverview ? 'MACROS & REVIEW' : 'DAILY TRACKING'}
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-text-primary">Nutrition Log</h1>
+            <p className="text-text-secondary text-sm mt-1">
+              {showAdminOverview ? 'Track your macros and review client nutrition submissions' : 'Track your daily macros and calories'}
             </p>
           </div>
+          <button
+            type="button"
+            aria-label="Refresh nutrition logs"
+            onClick={handleManualRefresh}
+            disabled={inFlightRef.current}
+            className="inline-flex items-center gap-2 rounded-xl border border-border-default bg-surface px-4 py-2.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {isSyncing ? <span>Syncing…</span> : null}
+          </button>
         </div>
+      </Motion.div>
 
-        {showAdminOverview && (
-          <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold mb-1">Client Summary</h2>
-                <p className="text-xs text-slate-500">
-                  {selectedClientSummary
-                    ? `Today's summary for ${selectedClientSummary.name}`
-                    : 'Select a client entry from Log History to view summary'}
-                </p>
-              </div>
-              {selectedClientSummary && (
-                <button
-                  type="button"
-                  onClick={handleClearClientSummarySelection}
-                  className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-rose-100"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
+      <Motion.div {...fadeIn(0.04)}>
+        <div className={`grid gap-4 ${showAdminOverview ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
+          <MacroSummaryCard
+            title="Today's Summary"
+            subtitle={showAdminOverview ? 'Admin summary' : 'Your daily summary'}
+            summary={currentUserTodaySummary}
+            targetCalories={targetCal}
+            targetMacros={targetMacros}
+            count={currentUserTodaySummary.count}
+            progressPct={
+              targetCal > 0 ? Math.round((currentUserTodaySummary.totalCalories / targetCal) * 100) : 0
+            }
+            overTarget={currentUserTodaySummary.totalCalories > targetCal}
+            isDark={isDark}
+          />
 
-            {selectedClientSummaryLoading ? (
-              <div className="flex items-center justify-center py-10">
+          {showAdminOverview &&
+            (selectedClientSummaryLoading ? (
+              <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm flex items-center justify-center py-10">
                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-red-600" />
               </div>
             ) : selectedClientSummary ? (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
-                  <div>
-                    <p className="text-slate-600 text-xs">Calories</p>
-                    <p className="text-xl font-bold text-red-700">{formatNumber(selectedClientTodaySummary.totalCalories)}</p>
-                    <p className="text-xs text-slate-500">/ {formatNumber(selectedClientTargetCal)}</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Protein</p>
-                    <p className="text-xl font-bold">{formatNumber(selectedClientTodaySummary.protein)}g</p>
-                    <p className="text-xs text-slate-500">Target {formatNumber(selectedClientSummaryTargets.targetMacros.protein || 0)}g</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Carbs</p>
-                    <p className="text-xl font-bold">{formatNumber(selectedClientTodaySummary.carbs)}g</p>
-                    <p className="text-xs text-slate-500">Target {formatNumber(selectedClientSummaryTargets.targetMacros.carbs || 0)}g</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Fats</p>
-                    <p className="text-xl font-bold">{formatNumber(selectedClientTodaySummary.fats)}g</p>
-                    <p className="text-xs text-slate-500">Target {formatNumber(selectedClientSummaryTargets.targetMacros.fats || 0)}g</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Remaining</p>
-                    <p className={`text-xl font-bold ${selectedClientRemainingCalories >= 0 ? 'text-red-600' : 'text-red-400'}`}>
-                      {formatNumber(selectedClientRemainingCalories)} kcal
-                    </p>
-                    <p className="text-xs text-slate-500">{selectedClientTodaySummary.count} {selectedClientTodaySummary.count === 1 ? 'entry' : 'entries'}</p>
-                  </div>
-                </div>
-
-                <div className="mt-4">
-                  <div className="h-3 bg-rose-50 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        selectedClientTodaySummary.totalCalories > selectedClientTargetCal ? 'bg-red-500' : 'bg-indigo-500'
-                      }`}
-                      style={{ width: `${selectedClientTargetCal > 0 ? Math.min((selectedClientTodaySummary.totalCalories / selectedClientTargetCal) * 100, 100) : 0}%` }}
-                    />
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1 text-right">
-                    {selectedClientTargetCal > 0 ? `${selectedClientProgressPct}% of target` : '0% of target'}
-                  </p>
-                </div>
-              </>
+              <MacroSummaryCard
+                title="Client Summary"
+                subtitle={`Today's summary for ${selectedClientSummary.name}`}
+                summary={selectedClientTodaySummary}
+                targetCalories={selectedClientTargetCal}
+                targetMacros={selectedClientSummaryTargets.targetMacros}
+                count={selectedClientTodaySummary.count}
+                progressPct={selectedClientProgressPct}
+                overTarget={selectedClientTodaySummary.totalCalories > selectedClientTargetCal}
+                isDark={isDark}
+                onClear={handleClearClientSummarySelection}
+              />
             ) : (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
-                  <div>
-                    <p className="text-slate-600 text-xs">Calories</p>
-                    <p className="text-xl font-bold text-slate-400">—</p>
-                    <p className="text-xs text-slate-400">—</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Protein</p>
-                    <p className="text-xl font-bold text-slate-400">—</p>
-                    <p className="text-xs text-slate-400">—</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Carbs</p>
-                    <p className="text-xl font-bold text-slate-400">—</p>
-                    <p className="text-xs text-slate-400">—</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Fats</p>
-                    <p className="text-xl font-bold text-slate-400">—</p>
-                    <p className="text-xs text-slate-400">—</p>
-                  </div>
-                  <div>
-                    <p className="text-slate-600 text-xs">Remaining</p>
-                    <p className="text-xl font-bold text-slate-400">—</p>
-                    <p className="text-xs text-slate-400">—</p>
-                  </div>
-                </div>
-
-                <div className="mt-4">
-                  <div className="h-3 bg-rose-50 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-indigo-500 transition-all duration-500" style={{ width: '0%' }} />
-                  </div>
-                  <p className="text-xs text-slate-400 mt-1 text-right">0% of target</p>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Input form */}
-      <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-        <h2 className="text-lg font-semibold mb-4">Add Entry</h2>
-        <div className="grid sm:grid-cols-5 gap-4">
-          <div>
-            <label className="block text-sm text-slate-600 mb-1">Date</label>
-            <input type="date" name="date" value={form.date} onChange={handleChange} className={inputClass} required />
-          </div>
-          <div>
-            <label className="block text-sm text-slate-600 mb-1">Protein (g)</label>
-            <input
-              type="number"
-              name="protein"
-              value={form.protein}
-              onChange={handleChange}
-              placeholder="150"
-              className={inputClass}
-              min="0"
-              max="999"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm text-slate-600 mb-1">Carbs (g)</label>
-            <input
-              type="number"
-              name="carbs"
-              value={form.carbs}
-              onChange={handleChange}
-              placeholder="230"
-              className={inputClass}
-              min="0"
-              max="9999"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm text-slate-600 mb-1">Fats (g)</label>
-            <input
-              type="number"
-              name="fats"
-              value={form.fats}
-              onChange={handleChange}
-              placeholder="55"
-              className={inputClass}
-              min="0"
-              max="999"
-              required
-            />
-          </div>
-          <div className="flex items-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="w-full py-3 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-semibold transition-colors"
-            >
-              {saving ? 'Saving…' : 'Log'}
-            </button>
-          </div>
+              <MacroSummaryCard
+                title="Client Summary"
+                subtitle="Select a client entry from Log History to view summary"
+                summary={{ totalCalories: 0, protein: 0, carbs: 0, fats: 0, count: 0 }}
+                targetCalories={0}
+                targetMacros={EMPTY_TARGET_MACROS}
+                count={0}
+                progressPct={0}
+                overTarget={false}
+                isDark={isDark}
+                placeholder
+              />
+            ))}
         </div>
-      </form>
+      </Motion.div>
+
+      <Motion.div {...fadeIn(0.08)}>
+        <form onSubmit={handleSubmit} noValidate className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm overflow-visible">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="text-lg font-semibold text-text-primary">Add Entry</h2>
+            {(proteinPreview > 0 || carbsPreview > 0 || fatsPreview > 0) ? (
+              <span className="inline-flex rounded-full bg-surface-muted px-2.5 py-1 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
+                = {formatNumber(previewKcal)} kcal
+              </span>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.15fr_1fr_1fr_1fr_auto] gap-4 items-end">
+            <div className="overflow-visible min-w-0">
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-date">Date</label>
+              <DatePicker
+                id="nutrition-date"
+                value={form.date}
+                onChange={(v) => {
+                  setForm((p) => ({ ...p, date: v }));
+                  setFormErrors((prev) => ({ ...prev, date: '' }));
+                }}
+                maxDate={todayDate}
+                highlightedDates={logs.filter((l) => l.userId === currentUserId).map((l) => String(l.date || ''))}
+                placeholder="Select date"
+                ariaInvalid={Boolean(formErrors.date)}
+                ariaDescribedBy={formErrors.date ? 'nutrition-date-error' : undefined}
+              />
+              {formErrors.date ? (
+                <p id="nutrition-date-error" role="alert" className="mt-1.5 text-xs text-red-400">{formErrors.date}</p>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-protein">Protein (g)</label>
+              <input
+                id="nutrition-protein"
+                ref={proteinRef}
+                type="text"
+                inputMode="numeric"
+                name="protein"
+                maxLength={3}
+                autoComplete="off"
+                value={form.protein}
+                onChange={handleChange}
+                placeholder="150"
+                aria-invalid={Boolean(formErrors.protein)}
+                aria-describedby={formErrors.protein ? 'nutrition-protein-error' : undefined}
+                className={inputClass}
+              />
+              {formErrors.protein ? (
+                <p id="nutrition-protein-error" role="alert" className="mt-1.5 text-xs text-red-400">{formErrors.protein}</p>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-carbs">Carbs (g)</label>
+              <input
+                id="nutrition-carbs"
+                ref={carbsRef}
+                type="text"
+                inputMode="numeric"
+                name="carbs"
+                maxLength={4}
+                autoComplete="off"
+                value={form.carbs}
+                onChange={handleChange}
+                placeholder="230"
+                aria-invalid={Boolean(formErrors.carbs)}
+                aria-describedby={formErrors.carbs ? 'nutrition-carbs-error' : undefined}
+                className={inputClass}
+              />
+              {formErrors.carbs ? (
+                <p id="nutrition-carbs-error" role="alert" className="mt-1.5 text-xs text-red-400">{formErrors.carbs}</p>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-fats">Fats (g)</label>
+              <input
+                id="nutrition-fats"
+                ref={fatsRef}
+                type="text"
+                inputMode="numeric"
+                name="fats"
+                maxLength={3}
+                autoComplete="off"
+                value={form.fats}
+                onChange={handleChange}
+                placeholder="55"
+                aria-invalid={Boolean(formErrors.fats)}
+                aria-describedby={formErrors.fats ? 'nutrition-fats-error' : undefined}
+                className={inputClass}
+              />
+              {formErrors.fats ? (
+                <p id="nutrition-fats-error" role="alert" className="mt-1.5 text-xs text-red-400">{formErrors.fats}</p>
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full py-3 px-6 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {saving ? 'Saving…' : 'Log'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Motion.div>
 
       {loading ? (
         <div className="flex justify-center py-12">
           <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-red-600" />
         </div>
       ) : logs.length === 0 ? (
-        <div className="text-center text-slate-500 py-12">No nutrition logs yet. Start tracking above!</div>
+        <div className="text-center text-text-muted py-12">No nutrition logs yet. Start tracking above!</div>
       ) : (
         <>
-          {/* Stacked bar chart */}
-          <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-            <h2 className="text-lg font-semibold mb-4">Macro Intake Over Time</h2>
-            <div className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={logs}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-                  <XAxis dataKey="date" tick={{ fill: '#9ca3af', fontSize: 12 }} />
-                  <YAxis tick={{ fill: '#9ca3af', fontSize: 12 }} />
-                  <Tooltip cursor={false} contentStyle={{ backgroundColor: '#1f2937', border: 'none', borderRadius: 8 }} />
-                  <Legend />
-                  <Bar dataKey="protein" stackId="a" fill="#6366f1" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="carbs" stackId="a" fill="#22d3ee" />
-                  <Bar dataKey="fats" stackId="a" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Log table */}
-          <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">Log History</h2>
-                {isAdmin && (
-                  <div className="mt-2 inline-flex flex-wrap gap-2 rounded-lg bg-rose-50 p-1">
-                    {reviewFilterOptions.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => setReviewFilter(option.value)}
-                        className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                          reviewFilter === option.value
-                            ? 'bg-red-700 text-white'
-                            : 'text-slate-600 hover:bg-rose-100 hover:text-red-700'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+          <Motion.div {...fadeIn(0.12)}>
+            <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+              <h2 className="text-lg font-semibold text-text-primary mb-4">Macro Intake Over Time</h2>
+              <div className="h-72 min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={logs}>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={isDark ? 'rgba(255,255,255,0.09)' : '#e2e8f0'} />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                      tickFormatter={chartTick}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: 'var(--color-text-muted)', fontSize: 11 }}
+                      allowDecimals={false}
+                      width={36}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip cursor={false} content={<CustomTooltip />} />
+                    <Legend formatter={(value) => value.charAt(0).toUpperCase() + value.slice(1)} wrapperStyle={{ color: 'var(--color-text-muted)', fontSize: 11 }} />
+                    <Bar dataKey="protein" stackId="a" fill={macroColors.protein} radius={[0, 0, 0, 0]} maxBarSize={44} />
+                    <Bar dataKey="carbs" stackId="a" fill={macroColors.carbs} radius={[0, 0, 0, 0]} maxBarSize={44} />
+                    <Bar dataKey="fats" stackId="a" fill={macroColors.fats} radius={[6, 6, 0, 0]} maxBarSize={44} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
-              <button
-                type="button"
-                onClick={handleClearLogsClick}
-                disabled={clearingAll || deleting}
-                className="inline-flex items-center gap-2 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white px-3 py-2 text-xs font-semibold transition-colors"
-              >
-                <HiOutlineTrash size={14} />
-                {clearingAll ? 'Clearing...' : 'Clear Logs'}
-              </button>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="text-slate-600 border-b border-red-100">
-                  <tr>
-                    <th className="pb-2 pr-4">Date</th>
-                    {showNameColumn && <th className="pb-2 pr-4">Name</th>}
-                    <th className="pb-2 pr-4">Protein</th>
-                    <th className="pb-2 pr-4">Carbs</th>
-                    <th className="pb-2 pr-4">Fats</th>
-                    <th className="pb-2 pr-4">Total Calories</th>
-                    <th className="pb-2 pr-4">Review</th>
-                    <th className="pb-2 pr-4">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan={tableColumnCount} className="py-6 text-center text-slate-500">
-                        No nutrition logs match the selected review filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredLogs.map((l) => {
-                      const isEntryCreatedByAdmin = isAdmin && l.userId === user?.uid;
-                      const isEntryCreatedByClient = isAdmin && l.userId !== user?.uid;
-                      const reviewStatus = getReviewStatus(l);
+          </Motion.div>
 
-                      return (
-                        <tr key={l.id} className="border-b border-red-100/50">
-                          <td className="py-2 pr-4 text-slate-600">{l.date}</td>
-                          {showNameColumn && <td className="py-2 pr-4 font-medium text-slate-700">{getEntryOwnerName(l)}</td>}
-                          <td className="py-2 pr-4">{l.protein}g</td>
-                          <td className="py-2 pr-4">{l.carbs}g</td>
-                          <td className="py-2 pr-4">{l.fats}g</td>
-                          <td className="py-2 pr-4 font-semibold text-red-700">{formatNumber(l.totalCalories)} kcal</td>
-                          <td className="py-2 pr-4">
-                            <span
-                              className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${reviewStatusClass(reviewStatus)}`}
-                            >
-                              {reviewStatus === 'admin' ? 'Admin' : reviewStatus}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-4">
-                            <div className="flex flex-wrap gap-2">
-                              {isEntryCreatedByClient && reviewStatus === 'pending' && (
-                                <>
+          <Motion.div {...fadeIn(0.16)}>
+            <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-text-primary">Log History</h2>
+                  {isAdmin && (
+                    <div className="mt-2 inline-flex flex-wrap gap-2 rounded-lg bg-surface-muted p-1 border border-border-subtle">
+                      {reviewFilterOptions.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={reviewFilter === option.value}
+                          onClick={() => setReviewFilter(option.value)}
+                          className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                            reviewFilter === option.value
+                              ? 'bg-red-600 text-white shadow-sm'
+                              : 'text-text-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Clear logs"
+                  onClick={handleClearLogsClick}
+                  disabled={clearingAll || deleting}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-surface px-3 py-2 text-xs font-semibold text-text-secondary transition-colors hover:bg-red-600 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <HiOutlineTrash size={14} />
+                  {clearingAll ? 'Clearing...' : 'Clear Logs'}
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
+                    <tr>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-left">Date</th>
+                      {showNameColumn && <th className="px-4 py-3.5 whitespace-nowrap text-left">Name</th>}
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center">Protein</th>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center">Carbs</th>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center">Fats</th>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Total Calories</th>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center">Review</th>
+                      <th className="px-4 py-3.5 whitespace-nowrap text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={tableColumnCount} className="py-6 text-center text-text-muted text-sm">
+                          No nutrition logs match the selected review filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredLogs.map((l) => {
+                        const isEntryCreatedByAdmin = isAdmin && l.userId === user?.uid;
+                        const isEntryCreatedByClient = isAdmin && l.userId !== user?.uid;
+                        const reviewStatus = getReviewStatus(l);
+
+                        return (
+                          <tr key={l.id} className="border-b border-border-subtle/50 hover:bg-surface-muted/50">
+                            <td className="px-4 py-3.5 whitespace-nowrap text-left tabular-nums text-text-secondary">{friendlyLocalDate(l.date)}</td>
+                            {showNameColumn && <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary">{getEntryOwnerName(l)}</td>}
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.protein}g</td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.carbs}g</td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.fats}g</td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums font-semibold text-accent">{formatNumber(l.totalCalories)} kcal</td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${reviewStatusClass(reviewStatus)}`}
+                              >
+                                {reviewStatus === 'admin' ? 'Admin' : reviewStatus}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                {isEntryCreatedByClient && reviewStatus === 'pending' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      aria-label={`View summary for ${getEntryOwnerName(l)}`}
+                                      onClick={() => handleSelectClientSummary(l)}
+                                      disabled={selectedClientSummaryLoading || clearingAll || deleting || reviewingId === l.id}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                                      title="View this client's summary"
+                                    >
+                                      View Summary
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="Approve log"
+                                      onClick={() => handleReviewAction(l, 'approved')}
+                                      disabled={clearingAll || deleting || reviewingId === l.id}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] px-2.5 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-50"
+                                      title="Approve log"
+                                    >
+                                      <HiOutlineCheck size={14} />
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="Reject log"
+                                      onClick={() => handleReviewAction(l, 'rejected')}
+                                      disabled={clearingAll || deleting || reviewingId === l.id}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)] disabled:opacity-50"
+                                      title="Reject log"
+                                    >
+                                      <HiOutlineX size={14} />
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
+
+                                {isEntryCreatedByClient && reviewStatus !== 'pending' && (
                                   <button
                                     type="button"
+                                    aria-label={`View summary for ${getEntryOwnerName(l)}`}
                                     onClick={() => handleSelectClientSummary(l)}
                                     disabled={selectedClientSummaryLoading || clearingAll || deleting || reviewingId === l.id}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-100 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-200 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
                                     title="View this client's summary"
                                   >
                                     View Summary
                                   </button>
+                                )}
+
+                                {(!isAdmin || isEntryCreatedByAdmin) && (
                                   <button
                                     type="button"
-                                    onClick={() => handleReviewAction(l, 'approved')}
+                                    aria-label={`Delete log from ${friendlyLocalDate(l.date)}`}
+                                    onClick={() => handleDeleteClick(l)}
                                     disabled={clearingAll || deleting || reviewingId === l.id}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-200 disabled:opacity-50"
-                                    title="Approve log"
+                                    className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-red-500 hover:text-red-600 disabled:opacity-50"
+                                    title="Delete log"
                                   >
-                                    <HiOutlineCheck size={14} />
-                                    Approve
+                                    <HiOutlineTrash size={16} />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReviewAction(l, 'rejected')}
-                                    disabled={clearingAll || deleting || reviewingId === l.id}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-100 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-200 disabled:opacity-50"
-                                    title="Reject log"
-                                  >
-                                    <HiOutlineX size={14} />
-                                    Reject
-                                  </button>
-                                </>
-                              )}
-
-                              {isEntryCreatedByClient && reviewStatus !== 'pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSelectClientSummary(l)}
-                                  disabled={selectedClientSummaryLoading || clearingAll || deleting || reviewingId === l.id}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-100 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-200 disabled:opacity-50"
-                                  title="View this client's summary"
-                                >
-                                  View Summary
-                                </button>
-                              )}
-
-                              {(!isAdmin || isEntryCreatedByAdmin) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteClick(l)}
-                                  disabled={clearingAll || deleting || reviewingId === l.id}
-                                  className="p-2 rounded-lg bg-red-600/10 hover:bg-red-600/20 text-red-400 transition-colors disabled:opacity-50"
-                                  title="Delete log"
-                                >
-                                  <HiOutlineTrash size={16} />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          </Motion.div>
         </>
       )}
 
@@ -944,7 +1165,7 @@ export default function NutritionPage() {
         onClose={handleClearLogsCancel}
         onConfirm={handleClearLogsStepOneConfirm}
         title="Clear Nutrition Logs"
-        message="Clear all entries in Log History? This action cannot be undone."
+        message={showAdminOverview ? 'Clear all of your own entries in Log History? This action cannot be undone.' : 'Clear all entries in Log History? This action cannot be undone.'}
         loading={clearingAll}
         confirmLabel="Continue"
         loadingLabel="Please wait..."
@@ -962,5 +1183,3 @@ export default function NutritionPage() {
     </div>
   );
 }
-
-
