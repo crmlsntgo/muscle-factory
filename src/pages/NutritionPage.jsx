@@ -32,6 +32,16 @@ const MEMBER_SYNC_INTERVAL_MS = 20000;
 const NUTRITION_SYNC_SIGNAL_KEY = 'nutrition_sync_signal';
 const EMPTY_TARGET_MACROS = { protein: 0, carbs: 0, fats: 0 };
 
+const formatOwnerDisplayName = (name) => {
+  if (!name) return 'Client';
+  if (name.includes('@')) return name;
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+};
+
 const parseLocalYMD = (value) => {
   if (typeof value !== 'string') return null;
   const parts = value.split('-').map((part) => Number(part));
@@ -158,7 +168,7 @@ function MacroSummaryCard({
   const remainingOnTrack = remaining >= 0;
 
   return (
-    <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+    <div className="flex h-full flex-col bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-text-primary mb-1">{title}</h2>
@@ -197,13 +207,14 @@ function MacroSummaryCard({
         </div>
         <div className="bg-surface-muted rounded-xl p-3 border border-border-subtle">
           <p className="text-text-muted text-xs">Remaining</p>
-          <p className={`mt-0.5 text-xl font-bold tabular-nums ${placeholder ? 'text-text-muted' : remainingOnTrack ? 'text-success' : 'text-danger'}`}>
-            {placeholder ? '—' : formatNumber(remaining)} kcal
+          <p className={`mt-0.5 text-lg sm:text-xl font-bold tabular-nums whitespace-nowrap ${placeholder ? 'text-text-muted' : remainingOnTrack ? 'text-success' : 'text-danger'}`}>
+            {placeholder ? '—' : formatNumber(remaining)}
+            {placeholder ? null : <span className="ml-0.5 text-xs font-medium text-text-muted">kcal</span>}
           </p>
           <p className="text-xs text-text-muted tabular-nums">{placeholder ? '—' : `${count} ${count === 1 ? 'entry' : 'entries'}`}</p>
         </div>
       </div>
-      <div className="mt-4">
+      <div className="mt-auto pt-4">
         <div className="h-2.5 bg-surface-muted rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all duration-500 ${overTarget ? '' : ''}`}
@@ -729,6 +740,7 @@ export default function NutritionPage() {
     isDark
       ? { protein: '#ef4444', carbs: '#e2e8f0', fats: '#f59e0b' }
       : { protein: '#dc2626', carbs: '#1e293b', fats: '#d97706' };
+  const legendOrder = { protein: 0, carbs: 1, fats: 2 };
 
   const spanYears = new Set(logs.map((e) => parseLocalYMD(e.date)?.getFullYear()).filter(Boolean));
   const multiYear = spanYears.size > 1;
@@ -823,7 +835,7 @@ export default function NutritionPage() {
             ) : selectedClientSummary ? (
               <MacroSummaryCard
                 title="Client Summary"
-                subtitle={`Today's summary for ${selectedClientSummary.name}`}
+                subtitle={`Today's summary for ${formatOwnerDisplayName(selectedClientSummary.name)}`}
                 summary={selectedClientTodaySummary}
                 targetCalories={selectedClientTargetCal}
                 targetMacros={selectedClientSummaryTargets.targetMacros}
@@ -986,7 +998,10 @@ export default function NutritionPage() {
                       tickLine={false}
                     />
                     <Tooltip cursor={false} content={<CustomTooltip />} />
-                    <Legend formatter={(value) => value.charAt(0).toUpperCase() + value.slice(1)} wrapperStyle={{ color: 'var(--color-text-muted)', fontSize: 11 }} />
+                    <Legend formatter={(value) => value.charAt(0).toUpperCase() + value.slice(1)} wrapperStyle={{ color: 'var(--color-text-muted)', fontSize: 11 }} itemSorter={(item) => {
+                    const key = String(item?.value ?? item?.dataKey ?? '').toLowerCase();
+                    return legendOrder[key] ?? 99;
+                  }} />
                     <Bar dataKey="protein" stackId="a" fill={macroColors.protein} radius={[0, 0, 0, 0]} maxBarSize={44} />
                     <Bar dataKey="carbs" stackId="a" fill={macroColors.carbs} radius={[0, 0, 0, 0]} maxBarSize={44} />
                     <Bar dataKey="fats" stackId="a" fill={macroColors.fats} radius={[6, 6, 0, 0]} maxBarSize={44} />
@@ -1002,14 +1017,14 @@ export default function NutritionPage() {
                 <div>
                   <h2 className="text-lg font-semibold text-text-primary">Log History</h2>
                   {isAdmin && (
-                    <div className="mt-2 inline-flex flex-wrap gap-2 rounded-lg bg-surface-muted p-1 border border-border-subtle">
+                    <div className="mt-2 inline-flex flex-wrap items-center gap-1 rounded-xl overflow-visible bg-surface-muted p-1 border border-border-subtle">
                       {reviewFilterOptions.map((option) => (
                         <button
                           key={option.value}
                           type="button"
                           aria-pressed={reviewFilter === option.value}
                           onClick={() => setReviewFilter(option.value)}
-                          className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
+                          className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                             reviewFilter === option.value
                               ? 'bg-red-600 text-white shadow-sm'
                               : 'text-text-secondary hover:text-text-primary'
@@ -1062,7 +1077,7 @@ export default function NutritionPage() {
                         return (
                           <tr key={l.id} className="border-b border-border-subtle/50 hover:bg-surface-muted/50">
                             <td className="px-4 py-3.5 whitespace-nowrap text-left tabular-nums text-text-secondary">{friendlyLocalDate(l.date)}</td>
-                            {showNameColumn && <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary">{getEntryOwnerName(l)}</td>}
+                            {showNameColumn && <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary">{formatOwnerDisplayName(getEntryOwnerName(l))}</td>}
                             <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.protein}g</td>
                             <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.carbs}g</td>
                             <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{l.fats}g</td>
