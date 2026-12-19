@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { updateProfile } from 'firebase/auth';
 import { loginUser, loginWithGoogle, sendPasswordReset } from '../services/authService';
@@ -33,6 +33,47 @@ const parseIdentifierEmailMap = () => {
 
 const LOGIN_IDENTIFIER_EMAIL_MAP = parseIdentifierEmailMap();
 
+const AUTH_LIMITS = {
+  name: { min: 2, max: 80 },
+  email: { min: 5, max: 254 },
+  password: { min: 8, max: 128 },
+};
+const RESET_COOLDOWN_MS = 30000;
+
+const CTRL_CHAR_CODES = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127,
+];
+const CTRL_CHARS_RE = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString(16).padStart(2, '0')}`).join('')}]`, 'g');
+
+const stripControlChars = (value) => value.replace(CTRL_CHARS_RE, '').replace(/[\r\n]/g, '');
+
+const stripEmailInput = (value) => stripControlChars(value).replace(/\s/g, '');
+
+const isValidAuthEmail = (value) => {
+  const trimmed = value.trim();
+  if (trimmed.includes('..')) return false;
+  if (trimmed.split('@').length !== 2) return false;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) return false;
+  if (trimmed.length < AUTH_LIMITS.email.min || trimmed.length > AUTH_LIMITS.email.max) return false;
+  return true;
+};
+
+const mapAuthError = (err) => {
+  const code =
+    err?.code ||
+    (typeof err?.message === 'string' ? String(err.message.match(/auth\/[a-z-]+/)?.[0] || '') : '');
+  const credentialCodes = [
+    'auth/invalid-credential',
+    'auth/user-not-found',
+    'auth/wrong-password',
+    'auth/invalid-login-credentials',
+    'auth/email-not-found',
+    'auth/invalid-password',
+  ];
+  if (credentialCodes.includes(code)) return 'Invalid email or password.';
+  return 'Login failed. Please try again.';
+};
+
 const normalizeLoginIdentifier = (value = '') => value.trim();
 
 const resolveLoginEmail = (identifier) => {
@@ -46,7 +87,7 @@ const isValidLoginIdentifier = (identifier) => {
   const aliasKey = normalized.toLowerCase();
   if (!normalized) return false;
   if (Object.prototype.hasOwnProperty.call(LOGIN_IDENTIFIER_EMAIL_MAP, aliasKey)) return true;
-  return validateEmail(normalized);
+  return isValidAuthEmail(normalized);
 };
 
 export default function LoginPage() {
@@ -54,9 +95,23 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [resetCooldownUntil, setResetCooldownUntil] = useState(0);
+  const [loginErrors, setLoginErrors] = useState({ identifier: '', password: '' });
   const navigate = useNavigate();
+  const identifierRef = useRef(null);
+  const passwordRef = useRef(null);
+  const [, setResetTick] = useState(0);
+
+  const resetCoolingDown = Date.now() < resetCooldownUntil;
+
+  useEffect(() => {
+    if (resetCooldownUntil <= Date.now()) return undefined;
+    const id = setInterval(() => setResetTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [resetCooldownUntil]);
 
   const ensureGoogleUserProfile = async (firebaseUser, isNewUser = false) => {
     if (!firebaseUser?.uid) throw new Error('Google login returned an invalid user account.');
@@ -108,25 +163,41 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!isValidLoginIdentifier(identifier)) return toast.error('Enter a valid email address');
-    if (password.length < 6) return toast.error('Password must be at least 6 characters');
+    if (isSubmitting) return;
+
+    const errors = { identifier: '', password: '' };
+    if (!identifier.trim()) errors.identifier = 'Enter your email.';
+    else if (!isValidLoginIdentifier(identifier)) errors.identifier = 'Enter a valid email address.';
+    if (!password) errors.password = 'Enter your password.';
+
+    if (errors.identifier || errors.password) {
+      setLoginErrors(errors);
+      if (errors.identifier) identifierRef.current?.focus();
+      else passwordRef.current?.focus();
+      return;
+    }
+    setLoginErrors({ identifier: '', password: '' });
 
     const loginEmail = resolveLoginEmail(identifier);
 
+    setIsSubmitting(true);
     setLoading(true);
     try {
       await loginUser(loginEmail, password);
       navigate('/dashboard', { state: { welcomeBack: true } });
     } catch (err) {
-      toast.error(err.message?.replace('Firebase: ', '') || 'Login failed');
+      toast.error(mapAuthError(err));
     } finally {
+      setIsSubmitting(false);
       setLoading(false);
     }
   };
 
   const handleForgotPassword = async () => {
+    if (resetting || resetCoolingDown || isSubmitting) return;
+
     const resetEmail = resolveLoginEmail(identifier);
-    if (!validateEmail(resetEmail)) {
+    if (!isValidAuthEmail(resetEmail)) {
       return toast.error('Enter a valid email first to reset your password');
     }
 
@@ -134,14 +205,16 @@ export default function LoginPage() {
     try {
       await sendPasswordReset(resetEmail);
       toast.success('Password reset email sent');
-    } catch (err) {
-      toast.error(err.message?.replace('Firebase: ', '') || 'Failed to send reset email');
+      setResetCooldownUntil(Date.now() + RESET_COOLDOWN_MS);
+    } catch {
+      toast.error('Failed to send reset email. Please try again.');
     } finally {
       setResetting(false);
     }
   };
 
   const handleGoogleLogin = async () => {
+    if (isSubmitting || googleLoading) return;
     setGoogleLoading(true);
     try {
       const { user: googleUser, isNewUser } = await loginWithGoogle();
@@ -154,13 +227,19 @@ export default function LoginPage() {
         navigate('/dashboard', { state: { welcomeBack: true } });
       }
     } catch (err) {
-      toast.error(err.message?.replace('Firebase: ', '') || 'Google sign in failed');
+      const code =
+        err?.code ||
+        (typeof err?.message === 'string' ? String(err.message.match(/auth\/[a-z-]+/)?.[0] || '') : '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      toast.error('Google sign in failed. Please try again.');
     } finally {
       setGoogleLoading(false);
     }
   };
 
-  const googleButtonDisabled = loading || googleLoading || resetting;
+  const googleButtonDisabled = loading || googleLoading || resetting || isSubmitting;
 
   return (
     <div className="auth-page">
@@ -183,29 +262,85 @@ export default function LoginPage() {
             <h2>Welcome back</h2>
             <p>Sign in to continue your Muscle Factory journey.</p>
           </div>
-          <form onSubmit={handleSubmit} className="auth-form space-y-5">
+          <form onSubmit={handleSubmit} noValidate className="auth-form space-y-5">
             <div>
-              <label htmlFor="login-identifier">Email</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="login-identifier">Email</label>
+                {identifier.length >= 204 ? (
+                  <span
+                    className={`tabular-nums text-[11px] ${identifier.length === AUTH_LIMITS.email.max ? 'text-red-400' : identifier.length >= AUTH_LIMITS.email.max * 0.9 ? 'text-amber-400' : 'text-zinc-400'}`}
+                  >
+                    {identifier.length} / {AUTH_LIMITS.email.max}
+                  </span>
+                ) : null}
+              </div>
               <input
                 id="login-identifier"
+                ref={identifierRef}
                 type="text"
+                maxLength={AUTH_LIMITS.email.max}
+                autoComplete="email"
+                inputMode="email"
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                autoComplete="username"
+                onChange={(e) => {
+                  const val = stripEmailInput(e.target.value).slice(0, AUTH_LIMITS.email.max);
+                  setIdentifier(val);
+                  const err =
+                    !val.trim() ? 'Enter your email.' : !isValidLoginIdentifier(val) ? 'Enter a valid email address.' : '';
+                  if (!err) setLoginErrors((prev) => ({ ...prev, identifier: '' }));
+                }}
+                onBlur={(e) => {
+                  const val = e.currentTarget.value;
+                  const err = !val.trim()
+                    ? 'Enter your email.'
+                    : !isValidLoginIdentifier(val)
+                      ? 'Enter a valid email address.'
+                      : '';
+                  setLoginErrors((prev) => ({ ...prev, identifier: err }));
+                }}
+                aria-invalid={Boolean(loginErrors.identifier)}
+                aria-describedby={loginErrors.identifier ? 'login-identifier-error' : undefined}
                 className="auth-input"
                 placeholder="you@example.com"
                 required
               />
+              {loginErrors.identifier ? (
+                <p id="login-identifier-error" role="alert" className="mt-1.5 text-xs text-red-400">
+                  {loginErrors.identifier}
+                </p>
+              ) : null}
             </div>
 
             <div>
-              <label htmlFor="login-password">Password</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="login-password">Password</label>
+                {password.length >= 102 ? (
+                  <span
+                    className={`tabular-nums text-[11px] ${password.length === AUTH_LIMITS.password.max ? 'text-red-400' : password.length >= AUTH_LIMITS.password.max * 0.9 ? 'text-amber-400' : 'text-zinc-400'}`}
+                  >
+                    {password.length} / {AUTH_LIMITS.password.max}
+                  </span>
+                ) : null}
+              </div>
               <div className="relative">
                 <input
                   id="login-password"
+                  ref={passwordRef}
                   type={showPassword ? 'text' : 'password'}
+                  maxLength={AUTH_LIMITS.password.max}
+                  autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value.slice(0, AUTH_LIMITS.password.max);
+                    setPassword(val);
+                    if (val) setLoginErrors((prev) => ({ ...prev, password: '' }));
+                  }}
+                  onBlur={(e) => {
+                    const err = !e.currentTarget.value ? 'Enter your password.' : '';
+                    setLoginErrors((prev) => ({ ...prev, password: err }));
+                  }}
+                  aria-invalid={Boolean(loginErrors.password)}
+                  aria-describedby={loginErrors.password ? 'login-password-error' : undefined}
                   className="auth-input pr-12"
                   placeholder="••••••••"
                   required
@@ -219,23 +354,28 @@ export default function LoginPage() {
                   {showPassword ? <HiOutlineEyeOff size={18} /> : <HiOutlineEye size={18} />}
                 </button>
               </div>
+              {loginErrors.password ? (
+                <p id="login-password-error" role="alert" className="mt-1.5 text-xs text-red-400">
+                  {loginErrors.password}
+                </p>
+              ) : null}
             </div>
 
             <div>
               <button
                 type="button"
                 onClick={handleForgotPassword}
-                disabled={resetting}
+                disabled={resetting || resetCoolingDown}
                 className="auth-link text-sm disabled:opacity-50"
               >
-                {resetting ? 'Sending reset email...' : 'Forgot password?'}
+                {resetting ? 'Sending reset email...' : resetCoolingDown ? 'Reset email sent — try again shortly' : 'Forgot password?'}
               </button>
             </div>
 
             <div className="space-y-3">
               <button
                 type="submit"
-                disabled={loading || googleLoading}
+                disabled={loading || googleLoading || isSubmitting}
                 className="auth-submit"
               >
                 {loading ? 'Signing in…' : 'Sign In'}
