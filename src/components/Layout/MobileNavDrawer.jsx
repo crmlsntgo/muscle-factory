@@ -70,8 +70,8 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
       setLogoutModalOpen(false);
       onClose();
       navigate('/login');
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Logout failed');
       toast.error('Failed to log out. Please try again.');
     } finally {
       setLoggingOut(false);
@@ -101,7 +101,7 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
 
         {/* Drawer Panel */}
         <aside
-          className={`absolute right-0 top-0 h-full w-[min(82vw,22rem)] border-l border-border-subtle bg-surface shadow-2xl transition-transform duration-300 ease-out flex flex-col ${
+          className={`absolute right-0 top-0 h-full w-[min(82vw,22rem)] border-l border-border-subtle bg-nav-surface shadow-2xl transition-transform duration-300 ease-out flex flex-col ${
             isOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
@@ -150,7 +150,7 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
                       onClick={onClose}
                       className={`flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors ${
                         active
-                          ? 'bg-accent text-accent-contrast'
+                          ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
                           : 'text-text-secondary hover:bg-surface-subtle hover:text-text-primary'
                       }`}
                     >
@@ -191,7 +191,7 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
                         onClick={onClose}
                         className={`flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors ${
                           active
-                            ? 'bg-accent text-accent-contrast'
+                            ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
                             : 'text-text-secondary hover:bg-surface-subtle hover:text-text-primary'
                         }`}
                       >
@@ -205,13 +205,14 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
             )}
 
             <section className="border-t border-border-subtle pt-5">
-              <p className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-text-muted">
+              <p className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-text-muted">
                 Account & Preferences
               </p>
               <div className="space-y-1">
                 <button
                   type="button"
                   onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                   className="flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors"
                 >
                   {theme === 'dark' ? (

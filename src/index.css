@@ -9,8 +9,9 @@
     /* Canvas & Surfaces */
     --color-canvas: #f8fafc;
     --color-surface: #ffffff;
+    --color-nav-surface: #ffffff;
     --color-surface-subtle: #f1f5f9;
-    --color-surface-muted: #e2e8f0;
+    --color-surface-muted: #f1f5f9;
 
     /* Text */
     --color-text-primary: #0f172a;
@@ -26,8 +27,8 @@
     --color-accent: #dc2626;
     --color-accent-hover: #b91c1c;
     --color-accent-active: #991b1b;
-    --color-accent-subtle: #fef2f2;
-    --color-accent-muted: #fee2e2;
+    --color-accent-subtle: rgba(220, 38, 38, 0.08);
+    --color-accent-muted: rgba(220, 38, 38, 0.15);
     --color-accent-contrast: #ffffff;
 
     /* Semantic Feedback */
@@ -55,27 +56,28 @@
   [data-theme="dark"],
   body.theme-dark {
     /* Canvas & Surfaces */
-    --color-canvas: #0b1220;
-    --color-surface: #111827;
-    --color-surface-subtle: #1e293b;
-    --color-surface-muted: #334155;
+    --color-canvas: #060608;
+    --color-surface: #0d0d12;
+    --color-surface-subtle: #14141b;
+    --color-surface-muted: #14141b;
+    --color-nav-surface: #09090d;
 
     /* Text */
     --color-text-primary: #f8fafc;
-    --color-text-secondary: #cbd5e1;
-    --color-text-muted: #94a3b8;
+    --color-text-secondary: #a1a1aa;
+    --color-text-muted: #71717a;
 
     /* Borders & Dividers */
-    --color-border-subtle: #1e293b;
-    --color-border-default: #334155;
-    --color-border-strong: #475569;
+    --color-border-subtle: rgba(255, 255, 255, 0.09);
+    --color-border-default: rgba(255, 255, 255, 0.16);
+    --color-border-strong: rgba(255, 255, 255, 0.25);
 
     /* Brand Accent */
     --color-accent: #ef4444;
     --color-accent-hover: #dc2626;
     --color-accent-active: #b91c1c;
     --color-accent-subtle: rgba(239, 68, 68, 0.14);
-    --color-accent-muted: rgba(239, 68, 68, 0.24);
+    --color-accent-muted: rgba(239, 68, 68, 0.30);
     --color-accent-contrast: #ffffff;
 
     /* Semantic Feedback */
@@ -96,6 +98,7 @@
 @theme {
   --color-canvas: var(--color-canvas);
   --color-surface: var(--color-surface);
+  --color-nav-surface: var(--color-nav-surface);
   --color-surface-subtle: var(--color-surface-subtle);
   --color-surface-muted: var(--color-surface-muted);
 

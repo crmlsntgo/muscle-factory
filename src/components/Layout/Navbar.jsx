@@ -9,7 +9,7 @@ export default function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-50 w-full border-b border-border-subtle bg-surface/95 backdrop-blur-md transition-colors">
+      <header className="sticky top-0 z-50 w-full border-b border-border-subtle bg-nav-surface/95 backdrop-blur-md transition-colors">
         <div className="w-full px-4 sm:px-6">
           <div className="flex h-16 items-center justify-between gap-4">
             {/* Brand Logo */}

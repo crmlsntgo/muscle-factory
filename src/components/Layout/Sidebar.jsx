@@ -67,7 +67,7 @@ const [collapsed, setCollapsed] = useState(() => {
   const linkClass = (isActive) =>
     `flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
       isActive
-        ? 'bg-accent text-accent-contrast shadow-xs'
+        ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
         : 'text-text-secondary hover:bg-surface-subtle hover:text-text-primary'
     }`;
 
@@ -109,8 +109,8 @@ const [collapsed, setCollapsed] = useState(() => {
       clearActiveUser();
       setLogoutModalOpen(false);
       navigate('/login');
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Logout failed');
       toast.error('Failed to log out. Please try again.');
     } finally {
       setLoggingOut(false);
@@ -120,13 +120,13 @@ const [collapsed, setCollapsed] = useState(() => {
   if (!user) return null;
 
   return (
-    <aside className={`hidden md:flex ${collapsed ? 'md:w-16' : 'md:w-64'} md:shrink-0 md:flex-col md:border-r md:border-border-subtle md:bg-surface md:sticky md:top-16 md:h-[calc(100vh-4rem)] md:z-30 transition-all duration-200`}>
+    <aside className={`hidden md:flex ${collapsed ? 'md:w-16' : 'md:w-64'} md:shrink-0 md:flex-col md:border-r md:border-border-subtle md:bg-nav-surface md:sticky md:top-16 md:h-[calc(100vh-4rem)] md:z-30 transition-all duration-200`}>
       <div className={`flex flex-1 flex-col overflow-y-auto ${collapsed ? 'px-2' : 'px-4'} py-5 space-y-6`}>
         {/* Member Navigation */}
         <section>
 <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between'} px-1 mb-2`}>
             {!collapsed && (
-              <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-text-muted">
                 Member Hub
               </p>
             )}
@@ -174,9 +174,9 @@ const [collapsed, setCollapsed] = useState(() => {
 
         {/* Admin Navigation */}
         {isAdmin && (
-          <section>
+          <section className="border-t border-border-subtle pt-4">
             {!collapsed && (
-              <p className="px-3 mb-2 text-xs font-semibold uppercase tracking-wider text-text-muted">
+              <p className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-text-muted">
                 Administration
               </p>
             )}
@@ -226,7 +226,7 @@ const [collapsed, setCollapsed] = useState(() => {
           aria-expanded={menuOpen}
         >
           <span className={`flex items-center ${collapsed ? '' : 'gap-2.5 min-w-0'}`}>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-subtle text-accent shrink-0">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-contrast shrink-0">
               <FaUserCircle className="text-lg" />
             </span>
             {!collapsed && (
@@ -234,7 +234,7 @@ const [collapsed, setCollapsed] = useState(() => {
                 <span className="block text-sm font-semibold truncate text-text-primary leading-tight">
                   {currentUserName}
                 </span>
-                <span className="block text-[11px] font-medium uppercase tracking-wider text-text-muted leading-tight">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted leading-tight">
                   {currentRoleLabel}
                 </span>
               </span>
@@ -259,6 +259,7 @@ const [collapsed, setCollapsed] = useState(() => {
             <button
               type="button"
               onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
               role="menuitem"
             >

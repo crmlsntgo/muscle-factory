@@ -405,7 +405,7 @@ export default function NotificationsPopover() {
         ref={bellButtonRef}
         type="button"
         onClick={() => setPopoverOpen((prev) => !prev)}
-        className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-subtle text-text-secondary transition-colors hover:bg-accent-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+        className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-subtle text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
         aria-label={notificationsDisabled ? 'Notifications disabled during lockdown' : 'Open notifications'}
         aria-expanded={popoverOpen}
       >

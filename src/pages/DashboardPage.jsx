@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { motion as Motion, useReducedMotion } from 'motion/react';
+import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useCalculations } from '../hooks/useCalculations';
+import { useTheme } from '../context/useTheme';
 import {
   getClient,
   getClients,
@@ -27,7 +30,6 @@ import {
   HiOutlineTrendingUp,
 } from 'react-icons/hi';
 
-const COLORS = ['#6366f1', '#22d3ee', '#f59e0b'];
 const DASHBOARD_DEFAULT_INPUTS = {
   weight: 70,
   weightUnit: 'kg',
@@ -50,24 +52,27 @@ const parseLogDate = (value) => {
   return parsed;
 };
 
-function StatCard({ icon, label, value, sub, color = 'indigo' }) {
+function StatCard({ icon, label, value, sub, prominent = false }) {
   const IconComponent = icon;
-  const ring = { indigo: 'ring-red-200', cyan: 'ring-rose-200', amber: 'ring-red-200', emerald: 'ring-red-200' };
-  const text = { indigo: 'text-red-700', cyan: 'text-rose-600', amber: 'text-red-600', emerald: 'text-red-600' };
   return (
-    <div className={`bg-white rounded-2xl p-5 ring-1 ${ring[color]}`}>
+    <div
+      className={`bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm transition-colors ${
+        prominent ? 'border-t-2 border-accent pt-[18px]' : ''
+      }`}
+    >
       <div className="flex items-center gap-3 mb-2">
-        <IconComponent className={`text-2xl ${text[color]}`} />
-        <span className="text-slate-600 text-sm">{label}</span>
+        <IconComponent className="text-2xl text-accent" />
+        <span className="text-text-muted text-sm">{label}</span>
       </div>
-      <p className="text-2xl font-bold">{value}</p>
-      {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
+      <p className="text-2xl font-bold tabular-nums text-text-primary">{value}</p>
+      {sub && <p className="text-xs text-text-muted mt-1 tabular-nums">{sub}</p>}
     </div>
   );
 }
 
 export default function DashboardPage() {
   const { user, isAdmin } = useAuth();
+  const { theme } = useTheme();
   const { activeUserId, activeUserData } = useActiveUser();
   const { inputs, results, setAllInputs } = useCalculations({ persist: false, cacheKey: null });
   const [client, setClient] = useState(null);
@@ -315,7 +320,7 @@ export default function DashboardPage() {
   const approvalRate =
     quickStats.weeklyVisits > 0 ? Math.round((quickStats.weeklyApproved / quickStats.weeklyVisits) * 100) : 0;
   const performanceTone =
-    approvalRate >= 80 ? 'text-emerald-700' : approvalRate >= 50 ? 'text-amber-700' : 'text-red-700';
+    approvalRate >= 80 ? 'text-success' : approvalRate >= 50 ? 'text-warning' : 'text-danger';
   const trendTone =
     quickStats.weekTrend === 'up'
       ? 'text-success bg-success-subtle border-success-border'
@@ -389,6 +394,31 @@ export default function DashboardPage() {
     { name: 'Fats', value: results.macros.fats, unit: 'g' },
   ];
 
+  const macroColors =
+    theme === 'dark'
+      ? { protein: '#ef4444', carbs: '#e2e8f0', fats: '#f59e0b' }
+      : { protein: '#dc2626', carbs: '#1e293b', fats: '#d97706' };
+  const chartColors = [macroColors.protein, macroColors.carbs, macroColors.fats];
+
+  const tooltipCard =
+    theme === 'dark'
+      ? { backgroundColor: '#09090d', border: 'none', borderRadius: 8 }
+      : { backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8 };
+  const tooltipText = theme === 'dark' ? '#f8fafc' : '#0f172a';
+
+  const totalMacroKcal =
+    results.macros.protein * 4 + results.macros.carbs * 4 + results.macros.fats * 9;
+
+  const shouldReduce = useReducedMotion();
+  const fadeIn = (delay = 0) =>
+    shouldReduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 12 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.35, delay },
+        };
+
   if (loadingData) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -400,242 +430,292 @@ export default function DashboardPage() {
   return (
     <div className="space-y-8">
       {/* Greeting */}
-      <div>
-        <h1 className="text-2xl font-bold">
-          Welcome back, {displayName} 👋
-        </h1>
-        {showClientEmptyState ? (
-          <p className="text-slate-600 text-sm mt-1">No tracking data has been recorded for this client yet.</p>
-        ) : (
-          <p className="text-slate-600 text-sm mt-1">
-            Goal: <span className="font-semibold text-red-700 capitalize">{GOAL_PRESETS[inputs.goal]?.label ?? inputs.goal}</span>
+      <Motion.div {...fadeIn(0)}>
+        <div>
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+            {isAdmin ? 'ADMIN OVERVIEW' : 'MEMBER OVERVIEW'}
           </p>
-        )}
-      </div>
+          <div className="mt-1 flex items-baseline gap-3 flex-wrap">
+            <h1 className="text-2xl font-bold text-text-primary">Welcome back, {displayName}</h1>
+            {!showClientEmptyState ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-subtle px-3 py-1 text-xs font-medium text-accent">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+                Goal: <span className="font-semibold capitalize">{GOAL_PRESETS[inputs.goal]?.label ?? inputs.goal}</span>
+              </span>
+            ) : null}
+          </div>
+          {showClientEmptyState ? (
+            <p className="text-text-secondary text-sm mt-1">No tracking data has been recorded for this client yet.</p>
+          ) : null}
+        </div>
+      </Motion.div>
 
       {isAdmin && (
-        <section className="bg-white rounded-2xl p-5 md:p-6 ring-1 ring-red-100">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Data Observability</p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-900">Gym Operations Pulse</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Monitor attendance flow, risk indicators, and client logging health in one place.
-              </p>
-            </div>
-
-            <div className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${trendTone}`}>
-              {quickStats.weekTrend === 'up' ? 'Trending up' : quickStats.weekTrend === 'down' ? 'Trending down' : 'Stable'}
-            </div>
-          </div>
-
-          {quickStats.loading ? (
-            <p className="mt-4 text-sm text-slate-600">Syncing gym and nutrition metrics...</p>
-          ) : (
-            <>
-              <div className="mt-5 rounded-xl border border-red-100 bg-white p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">Quick Win KPIs</p>
-                    <p className="text-xs text-slate-600">Operational indicators from recent gym and nutrition activity.</p>
-                  </div>
-                  <p className="text-xs font-semibold text-slate-600">{trendLabel}</p>
-                </div>
-
-                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Average check-ins recorded per day across the last 7 days.">
-                    <p className="text-[11px] uppercase tracking-wide text-slate-600">7-day avg check-ins</p>
-                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.avgCheckIns7}</p>
-                  </div>
-                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Entries with missing time-out in the last 14 days.">
-                    <p className="text-[11px] uppercase tracking-wide text-slate-600">No-show risk rate</p>
-                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.noShowRiskRate}%</p>
-                  </div>
-                  <div className="rounded-lg border border-red-100 bg-rose-50 px-3 py-2" title="Clients with nutrition logs submitted in the last 48 hours.">
-                    <p className="text-[11px] uppercase tracking-wide text-slate-600">Goal adherence</p>
-                    <p className="mt-1 text-lg font-bold text-red-700">{quickStats.goalAdherenceRate}%</p>
-                  </div>
-                </div>
+        <Motion.div {...fadeIn(0.05)}>
+          <section className="bg-surface rounded-2xl border border-border-subtle p-5 md:p-6 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">Data Observability</p>
+                <h2 className="mt-1 text-lg font-semibold text-text-primary">Gym Operations Pulse</h2>
+                <p className="mt-1 text-sm text-text-secondary">
+                  Monitor attendance flow, risk indicators, and client logging health in one place.
+                </p>
               </div>
 
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                <div className="rounded-xl border border-red-100 bg-white p-4">
-                  <p className="text-sm font-semibold text-slate-900">Pending Nutrition Approvals</p>
-                  <p className="mt-1 text-2xl font-black text-red-700">{quickStats.pendingNutritionApprovals}</p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Latest submissions awaiting coach review from tracked clients.
-                  </p>
-                  <Link
-                    to="/nutrition"
-                    className="mt-3 inline-flex text-xs font-semibold text-red-700 transition-colors duration-200 hover:text-red-800"
-                  >
-                    Open nutrition page
-                  </Link>
-                </div>
+              <div className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold tabular-nums ${trendTone}`}>
+                {quickStats.weekTrend === 'up' ? 'Trending up' : quickStats.weekTrend === 'down' ? 'Trending down' : 'Stable'}
+              </div>
+            </div>
 
-                <div className="rounded-xl border border-red-100 bg-white p-4">
-                  <p className="text-sm font-semibold text-slate-900">Clients With Overdue Log</p>
-                  <p className="mt-1 text-2xl font-black text-red-700">
-                    {quickStats.overdueClients.length}
-                    <span className="ml-2 text-xs font-semibold text-slate-500">of {quickStats.trackedClients}</span>
-                  </p>
-                  <p className="mt-1 text-xs text-slate-600">No nutrition update in the last 3 days.</p>
-
-                  {overduePreview.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {overduePreview.map((entry) => (
-                        <span
-                          key={entry.id}
-                          className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          {entry.name}
-                        </span>
-                      ))}
+            {quickStats.loading ? (
+              <p className="mt-4 text-sm text-text-secondary">Syncing gym and nutrition metrics...</p>
+            ) : (
+              <>
+                <div className="mt-5 rounded-xl border border-border-subtle bg-surface p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-text-primary">Quick Win KPIs</p>
+                      <p className="text-xs text-text-muted">Operational indicators from recent gym and nutrition activity.</p>
                     </div>
-                  )}
+                    <p className="text-xs font-semibold text-text-muted tabular-nums">{trendLabel}</p>
+                  </div>
 
-                  <Link
-                    to="/client"
-                    className="mt-3 inline-flex text-xs font-semibold text-red-700 transition-colors duration-200 hover:text-red-800"
-                  >
-                    Review clients
-                  </Link>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-lg bg-surface-subtle px-4 py-3 border border-border-subtle" title="Average check-ins recorded per day across the last 7 days.">
+                      <p className="text-[11px] uppercase tracking-wide text-text-muted font-semibold">7-day avg check-ins</p>
+                      <p className="mt-1 text-2xl sm:text-3xl font-black tabular-nums text-text-primary">{quickStats.avgCheckIns7}</p>
+                    </div>
+                    <div className="rounded-lg bg-surface-subtle px-4 py-3 border border-border-subtle" title="Entries with missing time-out in the last 14 days.">
+                      <p className="text-[11px] uppercase tracking-wide text-text-muted font-semibold">No-show risk rate</p>
+                      <p className="mt-1 text-2xl sm:text-3xl font-black tabular-nums text-text-primary">{quickStats.noShowRiskRate}%</p>
+                    </div>
+                    <div className="rounded-lg bg-surface-subtle px-4 py-3 border border-border-subtle" title="Clients with nutrition logs submitted in the last 48 hours.">
+                      <p className="text-[11px] uppercase tracking-wide text-text-muted font-semibold">Goal adherence</p>
+                      <p className="mt-1 text-2xl sm:text-3xl font-black tabular-nums text-text-primary">{quickStats.goalAdherenceRate}%</p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
-        </section>
+
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <div className="rounded-xl border border-border-subtle bg-surface p-4">
+                    <p className="text-sm font-semibold text-text-primary">Pending Nutrition Approvals</p>
+                    <p className="mt-1 text-2xl font-black tabular-nums text-accent">{quickStats.pendingNutritionApprovals}</p>
+                    <p className="mt-1 text-xs text-text-muted">
+                      Latest submissions awaiting coach review from tracked clients.
+                    </p>
+                    <Link
+                      to="/nutrition"
+                      className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors duration-200 hover:text-accent-hover"
+                    >
+                      Open nutrition page
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  </div>
+
+                  <div className="rounded-xl border border-border-subtle bg-surface p-4">
+                    <p className="text-sm font-semibold text-text-primary">Clients With Overdue Log</p>
+                    <div className="mt-1 border-l-2 border-accent pl-3">
+                      <p className="text-2xl font-black tabular-nums text-accent">
+                        {quickStats.overdueClients.length}
+                        <span className="ml-2 text-xs font-semibold text-text-muted">of {quickStats.trackedClients}</span>
+                      </p>
+                    </div>
+                    <p className="mt-1 text-xs text-text-muted">No nutrition update in the last 3 days.</p>
+
+                    {overduePreview.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {overduePreview.map((entry) => (
+                          <span
+                            key={entry.id}
+                            className="inline-flex items-center rounded-full bg-surface-muted px-2.5 py-1 text-xs font-medium capitalize text-text-secondary"
+                          >
+                            {entry.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <Link
+                      to="/client"
+                      className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors duration-200 hover:text-accent-hover"
+                    >
+                      Review clients
+                      <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        </Motion.div>
       )}
 
       {isAdmin && (
-        <section className="bg-white rounded-2xl p-5 md:p-6 ring-1 ring-red-100">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Quick Actions</p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-900">Jump into your most common tasks</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Reduce clicks by jumping straight into logging, approvals, member onboarding, and nutrition tracking.
-              </p>
+        <Motion.div {...fadeIn(0.1)}>
+          <section className="bg-surface rounded-2xl border border-border-subtle p-5 md:p-6 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">Quick Actions</p>
+                <h2 className="mt-1 text-lg font-semibold text-text-primary">Jump into your most common tasks</h2>
+                <p className="mt-1 text-sm text-text-secondary">
+                  Reduce clicks by jumping straight into logging, approvals, member onboarding, and nutrition tracking.
+                </p>
+              </div>
+
+              <div className="min-w-[220px] rounded-xl border border-accent-muted bg-accent-subtle px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-widest text-accent">Weekly Performance</p>
+                {quickStats.loading ? (
+                  <p className="mt-2 text-sm text-text-secondary">Syncing latest gym log totals...</p>
+                ) : (
+                  <>
+                    <p className={`mt-2 text-2xl font-black tabular-nums ${performanceTone}`}>{quickStats.weeklyVisits}</p>
+                    <p className="text-xs text-text-muted">total gym visits this week</p>
+                    <p className="mt-1 text-xs text-text-muted tabular-nums">
+                      {quickStats.weeklyApproved} approved · {approvalRate}% approval rate
+                    </p>
+                  </>
+                )}
+              </div>
             </div>
 
-            <div className="min-w-[220px] rounded-xl border border-red-200 bg-rose-50 px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-widest text-red-700">Weekly Performance</p>
-              {quickStats.loading ? (
-                <p className="mt-2 text-sm text-slate-600">Syncing latest gym log totals...</p>
-              ) : (
-                <>
-                  <p className={`mt-2 text-2xl font-black ${performanceTone}`}>{quickStats.weeklyVisits}</p>
-                  <p className="text-xs text-slate-600">total gym visits this week</p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {quickStats.weeklyApproved} approved · {approvalRate}% approval rate
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {quickActions.map((action) => {
+                const ActionIcon = action.icon;
 
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {quickActions.map((action) => {
-              const ActionIcon = action.icon;
-
-              return (
-                <Link
-                  key={action.label}
-                  to={action.to}
-                  state={action.state || undefined}
-                  title={action.tooltip}
-                  className="rounded-xl border border-red-100 bg-white px-4 py-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-red-300 hover:shadow-sm"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-100 text-red-700">
-                      <ActionIcon className="text-lg" />
-                    </span>
-                    {action.badge !== null && (
-                      <span className="inline-flex min-w-[2.25rem] items-center justify-center rounded-full bg-red-700 px-2 py-0.5 text-xs font-semibold text-white">
-                        {action.badge}
+                return (
+                  <Link
+                    key={action.label}
+                    to={action.to}
+                    state={action.state || undefined}
+                    title={action.tooltip}
+                    className="group rounded-xl border border-border-subtle bg-surface px-4 py-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-red-500/40 hover:shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                        <ActionIcon className="text-lg" />
                       </span>
-                    )}
-                  </div>
-                  <p className="mt-3 text-sm font-semibold text-slate-900">{action.label}</p>
-                  <p className="mt-1 text-xs text-slate-600">{action.description}</p>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
+                      {action.badge !== null && (
+                        <span className="inline-flex min-w-[2.25rem] items-center justify-center rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
+                          {action.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-3 text-sm font-semibold text-text-primary">{action.label}</p>
+                    <p className="mt-1 text-xs text-text-muted">{action.description}</p>
+                    <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      Open
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        </Motion.div>
       )}
 
       {showClientEmptyState && (
-        <div className="bg-white rounded-2xl p-8 ring-1 ring-red-100 text-center">
-          <h2 className="text-lg font-semibold">No Client Records Yet</h2>
-          <p className="text-slate-600 mt-2 text-sm">
-            Ask the admin to save calculations, progress, or nutrition entries for this client to populate the dashboard.
-          </p>
-        </div>
+        <Motion.div {...fadeIn(0.15)}>
+          <div className="bg-surface rounded-2xl border border-border-subtle p-8 shadow-sm text-center">
+            <h2 className="text-lg font-semibold text-text-primary">No Client Records Yet</h2>
+            <p className="text-text-muted mt-2 text-sm">
+              Ask the admin to save calculations, progress, or nutrition entries for this client to populate the dashboard.
+            </p>
+          </div>
+        </Motion.div>
       )}
 
       {!showClientEmptyState && (
-        <>
-
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon={HiOutlineFire} label="BMR" value={formatNumber(results.bmr)} sub="kcal / day at rest" color="amber" />
-        <StatCard icon={HiOutlineLightningBolt} label="TDEE" value={formatNumber(results.tdee)} sub="kcal / day total" color="cyan" />
-        <StatCard icon={HiOutlineScale} label="Daily Target" value={formatNumber(results.calories)} sub={`${results.surplus >= 0 ? '+' : ''}${results.surplus} kcal`} color="indigo" />
-        <StatCard icon={HiOutlineTrendingUp} label="Protein" value={`${results.macros.protein}g`} sub={`${results.macros.carbs}g carbs · ${results.macros.fats}g fats`} color="emerald" />
-      </div>
-
-      {/* Macro Pie + Progress Bars */}
-      <div className="grid md:grid-cols-2 gap-6">
-        {/* Pie Chart */}
-        <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-          <h2 className="text-lg font-semibold mb-4">Macro Split</h2>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={macroData} cx="50%" cy="50%" innerRadius={60} outerRadius={90} dataKey="value" label={({ name, value }) => `${name} ${value}g`}>
-                  {macroData.map((_, i) => (
-                    <Cell key={i} fill={COLORS[i]} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  formatter={(v) => `${v}g`}
-                  contentStyle={{ backgroundColor: '#1f2937', border: 'none', borderRadius: 8 }}
-                  itemStyle={{ color: '#f9fafb' }}
-                  labelStyle={{ color: '#f9fafb' }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
+        <Motion.div {...fadeIn(0.2)}>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard icon={HiOutlineFire} label="BMR" value={formatNumber(results.bmr)} sub="kcal / day at rest" />
+            <StatCard icon={HiOutlineLightningBolt} label="TDEE" value={formatNumber(results.tdee)} sub="kcal / day total" />
+            <StatCard icon={HiOutlineScale} label="Daily Target" value={formatNumber(results.calories)} sub={`${results.surplus >= 0 ? '+' : ''}${results.surplus} kcal`} prominent />
+            <StatCard icon={HiOutlineTrendingUp} label="Protein" value={`${results.macros.protein}g`} sub={`${results.macros.carbs}g carbs · ${results.macros.fats}g fats`} />
           </div>
-        </div>
+        </Motion.div>
+      )}
 
-        {/* Progress bars */}
-        <div className="bg-white rounded-2xl p-6 ring-1 ring-red-100">
-          <h2 className="text-lg font-semibold mb-4">Calorie Breakdown</h2>
-          <div className="space-y-5">
-            {[
-              { label: 'Protein', grams: results.macros.protein, cal: results.macros.protein * 4, color: 'bg-indigo-500' },
-              { label: 'Carbs', grams: results.macros.carbs, cal: results.macros.carbs * 4, color: 'bg-cyan-500' },
-              { label: 'Fats', grams: results.macros.fats, cal: results.macros.fats * 9, color: 'bg-amber-500' },
-            ].map((m) => {
-              const pct = results.calories > 0 ? Math.round((m.cal / results.calories) * 100) : 0;
-              return (
-                <div key={m.label}>
-                  <div className="flex justify-between text-sm mb-1">
-                    <span className="text-slate-700">{m.label}</span>
-                    <span className="text-slate-600">{m.grams}g · {formatNumber(m.cal)} kcal ({pct}%)</span>
-                  </div>
-                  <div className="h-3 bg-rose-50 rounded-full overflow-hidden">
-                    <div className={`h-full ${m.color} rounded-full transition-all duration-500`} style={{ width: `${pct}%` }} />
-                  </div>
+      {!showClientEmptyState && (
+        <Motion.div {...fadeIn(0.25)}>
+          <div className="grid md:grid-cols-2 lg:grid-cols-[0.95fr_1.05fr] gap-5">
+            <div className="min-w-0 bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+              <h2 className="text-lg font-semibold text-text-primary mb-4">Macro Split</h2>
+              <div className="relative h-64 min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={macroData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius="64%"
+                      outerRadius="86%"
+                      paddingAngle={3}
+                      cornerRadius={6}
+                      stroke="none"
+                      dataKey="value"
+                    >
+                      {macroData.map((_, i) => (
+                        <Cell key={i} fill={chartColors[i]} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(v) => `${v}g`}
+                      contentStyle={tooltipCard}
+                      itemStyle={{ color: tooltipText }}
+                      labelStyle={{ color: tooltipText }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <p className="text-2xl font-black tabular-nums text-text-primary">{formatNumber(results.calories)}</p>
+                  <p className="text-xs text-text-muted tabular-nums">kcal / day</p>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-6 text-xs text-text-muted">
+                {macroData.map((entry, i) => (
+                  <div key={entry.name} className="flex items-center gap-1.5 tabular-nums">
+                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: chartColors[i] }} aria-hidden="true" />
+                    <span>{entry.name}</span>
+                    <span>{entry.value}g</span>
+                  </div>
+                ))}
+              </div>
+            </div>
 
-        </>
+            <div className="min-w-0 bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+              <h2 className="text-lg font-semibold text-text-primary mb-4">Calorie Breakdown</h2>
+              <div className="space-y-5">
+                {[
+                  { label: 'Protein', grams: results.macros.protein, cal: results.macros.protein * 4, key: 'protein' },
+                  { label: 'Carbs', grams: results.macros.carbs, cal: results.macros.carbs * 4, key: 'carbs' },
+                  { label: 'Fats', grams: results.macros.fats, cal: results.macros.fats * 9, key: 'fats' },
+                ].map((m) => {
+                  const pct = results.calories > 0 ? Math.round((m.cal / results.calories) * 100) : 0;
+                  return (
+                    <div key={m.label}>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-text-secondary">{m.label}</span>
+                        <span className="text-text-muted tabular-nums">{m.grams}g · {formatNumber(m.cal)} kcal ({pct}%)</span>
+                      </div>
+                      <div className="h-2.5 rounded-full overflow-hidden bg-surface-muted">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${pct}%`, backgroundColor: macroColors[m.key] }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-5 border-t border-border-subtle pt-3 flex justify-between text-xs font-semibold text-text-secondary tabular-nums">
+                <span>Total macros</span>
+                <span>{formatNumber(totalMacroKcal)} kcal</span>
+              </div>
+            </div>
+          </div>
+        </Motion.div>
       )}
     </div>
   );
