@@ -136,7 +136,7 @@ function ShowcaseHeader() {
         Inside the Platform
       </p>
       <h2 className="mt-3 text-3xl font-extrabold leading-[1.08] tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
-        One Workspace For <span className="text-red-600">Every Rep &amp; Macro</span>
+        One Workspace For<br className="hidden sm:block" /> <span className="text-red-600">Every Rep &amp; Macro</span>
       </h2>
       <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-600 sm:text-base">
         Preview nutrition targets, daily meal logs, strength trends, and attendance streaks — then test your own

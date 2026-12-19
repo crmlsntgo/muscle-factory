@@ -23,6 +23,7 @@ import {
   ScrollVelocityRow,
 } from '../components/ui/scroll-based-velocity';
 import PlatformShowcase from '../components/Marketing/PlatformShowcase';
+import FeatureCarousel from '../components/Marketing/FeatureCarousel';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -555,6 +556,8 @@ export default function LandingPage() {
       >
         <PlatformShowcase />
       </section>
+
+      <FeatureCarousel />
 
       <section
         id="locations"

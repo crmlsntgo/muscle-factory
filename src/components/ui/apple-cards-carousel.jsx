@@ -7,20 +7,24 @@ import React, {
   createContext,
   useContext,
 } from "react";
-import {
-  IconArrowNarrowLeft,
-  IconArrowNarrowRight,
-  IconX,
-} from "@tabler/icons-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
-import { AnimatePresence, motion } from "motion/react";
 import { useOutsideClick } from "@/hooks/use-outside-click";
+
+const MotionDiv = motion.div;
+const MotionParagraph = motion.p;
+const MotionButton = motion.button;
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const CarouselContext = createContext({
   onCardClose: () => {},
   currentIndex: 0,
 });
+
+const ARROW_BUTTON_CLASS =
+  "flex h-11 w-11 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 shadow-sm transition-colors hover:border-red-500 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-300 disabled:hover:bg-white disabled:hover:text-slate-700";
 
 export const Carousel = ({
   items,
@@ -30,50 +34,43 @@ export const Carousel = ({
   const [canScrollLeft, setCanScrollLeft] = React.useState(false);
   const [canScrollRight, setCanScrollRight] = React.useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const reduceMotion = useReducedMotion();
 
-  const checkScrollability = () => {
+  const checkScrollability = useCallback(() => {
     if (carouselRef.current) {
       const { scrollLeft, scrollWidth, clientWidth } = carouselRef.current;
       setCanScrollLeft(scrollLeft > 0);
-      setCanScrollRight(scrollLeft < scrollWidth - clientWidth);
+      setCanScrollRight(scrollLeft < scrollWidth - clientWidth - 1);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (carouselRef.current) {
       carouselRef.current.scrollLeft = initialScroll;
       checkScrollability();
     }
-  }, [initialScroll]);
+  }, [initialScroll, checkScrollability]);
+
+  useEffect(() => {
+    window.addEventListener("resize", checkScrollability);
+    return () => window.removeEventListener("resize", checkScrollability);
+  }, [checkScrollability]);
 
   const scrollLeft = () => {
     if (carouselRef.current) {
-      carouselRef.current.scrollBy({ left: -300, behavior: "smooth" });
+      carouselRef.current.scrollBy({ left: -360, behavior: "smooth" });
     }
   };
 
   const scrollRight = () => {
     if (carouselRef.current) {
-      carouselRef.current.scrollBy({ left: 300, behavior: "smooth" });
+      carouselRef.current.scrollBy({ left: 360, behavior: "smooth" });
     }
   };
 
-  const handleCardClose = (index) => {
-    if (carouselRef.current) {
-      const cardWidth = isMobile() ? 230 : 384; // (md:w-96)
-      const gap = isMobile() ? 4 : 8;
-      const scrollPosition = (cardWidth + gap) * (index + 1);
-      carouselRef.current.scrollTo({
-        left: scrollPosition,
-        behavior: "smooth",
-      });
-      setCurrentIndex(index);
-    }
-  };
-
-  const isMobile = () => {
-    return window && window.innerWidth < 768;
-  };
+  const handleCardClose = useCallback((index) => {
+    setCurrentIndex(index);
+  }, []);
 
   return (
     <CarouselContext.Provider
@@ -81,59 +78,53 @@ export const Carousel = ({
     >
       <div className="relative w-full">
         <div
-          className="flex w-full overflow-x-scroll overscroll-x-auto scroll-smooth py-10 [scrollbar-width:none] md:py-20"
+          className="flex w-full overflow-x-scroll overscroll-x-auto scroll-smooth py-6 [scrollbar-width:none] md:py-8"
           ref={carouselRef}
           onScroll={checkScrollability}
         >
           <div
-            className={cn(
-              "absolute right-0 z-[1000] h-auto w-[5%] overflow-hidden bg-gradient-to-l",
-            )}
-          ></div>
-
-          <div
-            className={cn(
-              "flex flex-row justify-start gap-4 pl-4",
-              "mx-auto max-w-7xl", // remove max-w-4xl if you want the carousel to span the full width of its container
-            )}
+            className="mx-auto flex max-w-7xl flex-row justify-start gap-4 px-4 sm:gap-5 sm:px-6 lg:px-8"
           >
             {items.map((item, index) => (
-              <motion.div
-                initial={{
-                  opacity: 0,
-                  y: 20,
-                }}
-                animate={{
-                  opacity: 1,
-                  y: 0,
-                  transition: {
-                    duration: 0.5,
-                    delay: 0.2 * index,
-                    ease: "easeOut",
-                  },
+              <MotionDiv
+                initial={
+                  reduceMotion
+                    ? { opacity: 1 }
+                    : { opacity: 0, y: 20 }
+                }
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{
+                  duration: reduceMotion ? 0 : 0.5,
+                  delay: reduceMotion ? 0 : 0.08 * index,
+                  ease: "easeOut",
                 }}
                 key={"card" + index}
-                className="rounded-3xl last:pr-[5%] md:last:pr-[33%]"
+                className="rounded-3xl last:pr-6 md:last:pr-[18%]"
               >
                 {item}
-              </motion.div>
+              </MotionDiv>
             ))}
           </div>
         </div>
-        <div className="mr-10 flex justify-end gap-2">
+        <div className="mx-auto mt-4 flex max-w-7xl justify-end gap-2.5 px-4 sm:px-6 lg:px-8">
           <button
-            className="relative z-40 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 disabled:opacity-50"
+            type="button"
+            aria-label="Previous feature"
+            className={ARROW_BUTTON_CLASS}
             onClick={scrollLeft}
             disabled={!canScrollLeft}
           >
-            <IconArrowNarrowLeft className="h-6 w-6 text-gray-500" />
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
           </button>
           <button
-            className="relative z-40 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 disabled:opacity-50"
+            type="button"
+            aria-label="Next feature"
+            className={ARROW_BUTTON_CLASS}
             onClick={scrollRight}
             disabled={!canScrollRight}
           >
-            <IconArrowNarrowRight className="h-6 w-6 text-gray-500" />
+            <ArrowRight className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -160,92 +151,118 @@ export const Card = ({
   }, [index, onCardClose]);
 
   useEffect(() => {
-    function onKeyDown(event) {
+    if (!open) return undefined;
+
+    const onKeyDown = (event) => {
       if (event.key === "Escape") {
         handleClose();
       }
-    }
+    };
 
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "auto";
-    }
-
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
   }, [open, handleClose]);
 
-  useOutsideClick(containerRef, () => handleClose());
+  useOutsideClick(containerRef, () => {
+    if (open) handleClose();
+  });
+
+  const modal =
+    typeof document !== "undefined"
+      ? createPortal(
+          <AnimatePresence>
+            {open && (
+              <div className="fixed inset-0 z-[80] h-screen overflow-y-auto">
+                <MotionDiv
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="fixed inset-0 h-full w-full bg-black/75 backdrop-blur-md"
+                />
+                <MotionDiv
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 8 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  ref={containerRef}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={card.title}
+                  layoutId={layout ? `card-${card.title}` : undefined}
+                  className="relative z-[81] mx-auto my-8 w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-3xl border border-white/15 bg-[#0b0b10] p-6 text-white shadow-2xl shadow-black/80 sm:my-12 sm:p-8 md:p-10"
+                >
+                  <button
+                    type="button"
+                    aria-label="Close details"
+                    onClick={handleClose}
+                    className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white/80 transition-colors hover:border-red-500/50 hover:bg-red-500/15 hover:text-white sm:right-6 sm:top-6"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <MotionParagraph
+                    layoutId={layout ? `category-${card.title}` : undefined}
+                    className="pr-12 text-[11px] font-semibold uppercase tracking-[0.2em] text-red-400"
+                  >
+                    {card.category}
+                  </MotionParagraph>
+                  <MotionParagraph
+                    layoutId={layout ? `title-${card.title}` : undefined}
+                    className="mt-3 pr-12 text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl md:text-4xl"
+                  >
+                    {card.title}
+                  </MotionParagraph>
+                  <div className="pt-6">{card.content}</div>
+                </MotionDiv>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )
+      : null;
 
   return (
     <>
-      <AnimatePresence>
-        {open && (
-          <div className="fixed inset-0 z-50 h-screen overflow-auto">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 h-full w-full bg-black/80 backdrop-blur-lg"
-            />
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              ref={containerRef}
-              layoutId={layout ? `card-${card.title}` : undefined}
-              className="relative z-[60] mx-auto my-10 h-fit max-w-5xl rounded-3xl bg-white p-4 font-sans md:p-10 dark:bg-neutral-900"
-            >
-              <button
-                className="sticky top-4 right-0 ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-black dark:bg-white"
-                onClick={handleClose}
-              >
-                <IconX className="h-6 w-6 text-neutral-100 dark:text-neutral-900" />
-              </button>
-              <motion.p
-                layoutId={layout ? `category-${card.title}` : undefined}
-                className="text-base font-medium text-black dark:text-white"
-              >
-                {card.category}
-              </motion.p>
-              <motion.p
-                layoutId={layout ? `title-${card.title}` : undefined}
-                className="mt-4 text-2xl font-semibold text-neutral-700 md:text-5xl dark:text-white"
-              >
-                {card.title}
-              </motion.p>
-              <div className="py-10">{card.content}</div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-      <motion.button
+      {modal}
+      <MotionButton
+        type="button"
         layoutId={layout ? `card-${card.title}` : undefined}
         onClick={handleOpen}
-        className="relative z-10 flex h-80 w-56 flex-col items-start justify-start overflow-hidden rounded-3xl bg-gray-100 md:h-[40rem] md:w-96 dark:bg-neutral-900"
+        className="group relative z-10 flex h-[24rem] w-[17.5rem] cursor-pointer flex-col items-start justify-between overflow-hidden rounded-3xl border border-slate-900/10 bg-[#09090d] text-left shadow-lg shadow-slate-900/10 transition-shadow hover:shadow-2xl hover:shadow-slate-900/20 sm:h-[28rem] sm:w-[20.5rem] md:h-[31rem] md:w-[22rem]"
       >
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-full bg-gradient-to-b from-black/50 via-transparent to-transparent" />
-        <div className="relative z-40 p-8">
-          <motion.p
-            layoutId={layout ? `category-${card.category}` : undefined}
-            className="text-left font-sans text-sm font-medium text-white md:text-base"
-          >
-            {card.category}
-          </motion.p>
-          <motion.p
-            layoutId={layout ? `title-${card.title}` : undefined}
-            className="mt-2 max-w-xs text-left font-sans text-xl font-semibold [text-wrap:balance] text-white md:text-3xl"
-          >
-            {card.title}
-          </motion.p>
-        </div>
         <BlurImage
           src={card.src}
           alt={card.title}
-          className="absolute inset-0 z-10 object-cover"
+          className="absolute inset-0 z-0 object-cover transition-transform duration-500 group-hover:scale-105"
         />
-      </motion.button>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/80 via-black/25 to-black/85"
+        />
+        <div className="relative z-20 w-full p-6">
+          <MotionParagraph
+            layoutId={layout ? `category-${card.title}` : undefined}
+            className="text-left text-[11px] font-semibold uppercase tracking-[0.2em] text-red-400"
+          >
+            {card.category}
+          </MotionParagraph>
+          <MotionParagraph
+            layoutId={layout ? `title-${card.title}` : undefined}
+            className="mt-2 text-left text-xl font-extrabold leading-tight tracking-tight text-white [text-wrap:balance] sm:text-2xl"
+          >
+            {card.title}
+          </MotionParagraph>
+        </div>
+        <span className="relative z-20 inline-flex items-center gap-1.5 p-6 pt-0 text-xs font-semibold text-white/85 transition-colors group-hover:text-red-400">
+          Read breakdown
+          <span aria-hidden="true">&rarr;</span>
+        </span>
+      </MotionButton>
     </>
   );
 };
@@ -256,23 +273,32 @@ export const BlurImage = ({
   src,
   className,
   alt,
+  onError,
   ...rest
 }) => {
   const [isLoading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
   return (
     <img
       className={cn(
         "h-full w-full transition duration-300",
         isLoading ? "blur-sm" : "blur-0",
+        failed ? "opacity-0" : "opacity-100",
         className,
       )}
       onLoad={() => setLoading(false)}
+      onError={(event) => {
+        setFailed(true);
+        setLoading(false);
+        onError?.(event);
+      }}
       src={src}
       width={width}
       height={height}
       loading="lazy"
       decoding="async"
-      alt={alt ? alt : "Background of a beautiful view"}
+      alt={alt ? alt : "Feature preview"}
       {...rest}
     />
   );
