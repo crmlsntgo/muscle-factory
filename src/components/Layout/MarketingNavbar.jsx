@@ -89,6 +89,8 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
 
   const closeMobileMenu = () => setMobileMenuOpen(false);
 
+  const isAuthPage = location.pathname === '/login' || location.pathname === '/register';
+
   const handleLogoClick = (event) => {
     if (location.pathname === '/') {
       event.preventDefault();
@@ -99,9 +101,9 @@ export default function MarketingNavbar({ hideOnScroll = false }) {
   return (
     <>
       <header
-        className={`fixed inset-x-0 top-0 z-[1200] border-b border-slate-200/85 bg-white/90 backdrop-blur-lg transition-transform duration-300 ${
-          isVisible || mobileMenuOpen ? 'translate-y-0' : '-translate-y-full'
-        }`}
+        className={`fixed inset-x-0 top-0 z-[1200] border-b border-slate-200/85 transition-transform duration-300 ${
+          isAuthPage ? 'bg-white' : 'bg-white/90 backdrop-blur-lg'
+        } ${isVisible || mobileMenuOpen ? 'translate-y-0' : '-translate-y-full'}`}
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 overflow-visible">
           <div className="flex h-20 items-center justify-between gap-3 md:grid md:h-24 md:grid-cols-[1fr_auto_1fr] md:gap-4">
