@@ -24,6 +24,7 @@ import {
 } from '../components/ui/scroll-based-velocity';
 import PlatformShowcase from '../components/Marketing/PlatformShowcase';
 import FeatureCarousel from '../components/Marketing/FeatureCarousel';
+import MembershipSection from '../components/Marketing/MembershipSection';
 import { gymLocations } from '../utils/gymLocations';
 import { validateEmail } from '../utils/validators';
 import landingLogo from '../../landinglogo.png';
@@ -125,7 +126,6 @@ export default function LandingPage() {
     reviews: false,
     contact: false,
   });
-  const [membershipStage, setMembershipStage] = useState(0);
   const [testimonialIndex, setTestimonialIndex] = useState(0);
   const [testimonialPaused, setTestimonialPaused] = useState(false);
   const [draggingTestimonials, setDraggingTestimonials] = useState(false);
@@ -173,18 +173,6 @@ export default function LandingPage() {
 
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (!visibleSections.membership) return;
-
-    const stageOne = setTimeout(() => setMembershipStage(1), 760);
-    const stageTwo = setTimeout(() => setMembershipStage(2), 1360);
-
-    return () => {
-      clearTimeout(stageOne);
-      clearTimeout(stageTwo);
-    };
-  }, [visibleSections.membership]);
 
   useEffect(() => {
     if (draggingTestimonials || testimonials.length <= 1 || testimonialPaused) return;
@@ -406,54 +394,6 @@ export default function LandingPage() {
       setSending(false);
     }
   };
-
-  const starterPlan = plans.find((plan) => plan.name === 'Starter') || plans[0];
-  const performancePlan = plans.find((plan) => plan.featured) || plans[1] || plans[0];
-  const elitePlan = plans.find((plan) => plan.name === 'Elite') || plans[plans.length - 1];
-
-  const renderPlanCard = (plan, extraClass = '') => (
-    <article
-      key={`${plan.name}-${extraClass}`}
-      className={`flex h-full flex-col rounded-3xl border p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${
-        plan.featured
-          ? 'border-red-400 bg-gradient-to-b from-red-50 to-white shadow-lg shadow-red-100/70'
-          : 'border-slate-200 bg-white'
-      } ${extraClass}`}
-    >
-      {plan.featured && (
-        <p className="mb-4 inline-flex w-fit rounded-full bg-red-700 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-white">
-          Most Popular
-        </p>
-      )}
-      <h3 className="text-xl font-bold text-slate-900">{plan.name}</h3>
-      <p className="mt-2 text-slate-600">{plan.description}</p>
-      <p className="mt-5 text-4xl font-black text-slate-900">
-        {plan.price}
-        <span className="text-lg font-semibold text-slate-500">{plan.period}</span>
-      </p>
-      <ul className="mt-6 space-y-3">
-        {plan.features.map((feature) => (
-          <li key={feature} className="flex items-start gap-2 text-sm text-slate-700">
-            <FaCheckCircle className="mt-0.5 text-red-600" />
-            <span>{feature}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-auto pt-7">
-        <Link
-          to="/register"
-          className={`inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition-all ${
-            plan.featured
-              ? 'bg-red-700 text-white hover:bg-red-800'
-              : 'border border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-700'
-          }`}
-        >
-          Get started
-          <FaArrowRight className="text-[10px]" />
-        </Link>
-      </div>
-    </article>
-  );
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -764,73 +704,8 @@ export default function LandingPage() {
         </motion.div>
       </section>
 
-      <main className="relative mx-auto max-w-7xl px-4 pb-14 pt-16 sm:px-6 lg:px-8 lg:pb-20 lg:pt-24 space-y-24">
-        <section
-          id="membership"
-          data-reveal="membership"
-          ref={setSectionRef('membership')}
-          style={revealStyle('membership')}
-          className={`space-y-8 scroll-mt-28 transition-all transform-gpu ${revealClass('membership')}`}
-        >
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-widest text-red-700">Membership</p>
-              <h2 className="mt-2 text-3xl font-bold text-slate-900">Programs Built For Every Stage</h2>
-            </div>
-            <Link
-              to="/register"
-              className="text-sm font-semibold text-slate-700 transition-colors duration-300 hover:text-red-700"
-            >
-              Compare all features
-            </Link>
-          </div>
-
-          <div className="hidden lg:grid lg:grid-cols-3 gap-6 items-stretch">
-            <div
-              className={`relative h-full transition-all duration-700 ease-out ${
-                membershipStage >= 2
-                  ? 'opacity-100 translate-x-0 scale-100 z-30'
-                  : 'opacity-0 translate-x-[112%] scale-90 z-10'
-              }`}
-            >
-              {renderPlanCard(starterPlan)}
-            </div>
-
-            <div
-              className={`relative h-full transition-all duration-700 ease-out ${
-                membershipStage >= 1
-                  ? 'opacity-100 scale-100 translate-y-0 z-30'
-                  : 'opacity-0 scale-75 translate-y-8 z-20'
-              }`}
-            >
-              {renderPlanCard(performancePlan)}
-            </div>
-
-            <div
-              className={`relative h-full transition-all duration-700 ease-out ${
-                membershipStage >= 2
-                  ? 'opacity-100 translate-x-0 scale-100 z-30'
-                  : 'opacity-0 -translate-x-[112%] scale-90 z-10'
-              }`}
-            >
-              {renderPlanCard(elitePlan)}
-            </div>
-          </div>
-
-          <div className="grid gap-6 lg:hidden">
-            {[starterPlan, performancePlan, elitePlan].map((plan, index) => (
-              <div
-                key={`${plan.name}-mobile`}
-                className={`transition-all duration-500 ease-out ${
-                  visibleSections.membership ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
-                }`}
-                style={{ transitionDelay: visibleSections.membership ? `${220 + index * 140}ms` : '0ms' }}
-              >
-                {renderPlanCard(plan)}
-              </div>
-            ))}
-          </div>
-        </section>
+      <main className="relative mx-auto max-w-7xl px-4 pb-14 pt-14 sm:px-6 sm:pt-16 lg:px-8 lg:pb-20 lg:pt-20 space-y-24">
+        <MembershipSection plans={plans} sectionRef={setSectionRef('membership')} />
 
         <section
           id="about"
