@@ -40,22 +40,24 @@ export default function FooterSection({ logoSrc, plans = [], gymCount, contactIn
               Performance-focused coaching software for teams that want cleaner data, better accountability,
               and stronger client outcomes.
             </p>
-            {gymCount > 0 ? (
-              <p className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300">
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-red-500" />
-                {gymCount} Metro Manila branches
-              </p>
-            ) : null}
-            <Link
-              to="/register"
-              className="group inline-flex items-center gap-2 text-sm font-semibold text-red-400 transition-colors hover:text-red-300"
-            >
-              Start your membership
-              <ArrowRight
-                aria-hidden="true"
-                className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
-              />
-            </Link>
+            <div className="mt-4 flex flex-col items-start gap-4">
+              {gymCount > 0 ? (
+                <p className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-red-500" />
+                  {gymCount} Metro Manila branches
+                </p>
+              ) : null}
+              <Link
+                to="/register"
+                className="group inline-flex items-center gap-1.5 text-sm font-semibold text-red-400 transition-colors hover:text-red-300"
+              >
+                Start your membership
+                <ArrowRight
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
+                />
+              </Link>
+            </div>
           </div>
 
           <div>
