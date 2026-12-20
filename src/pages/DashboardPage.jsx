@@ -38,6 +38,7 @@ import {
 } from '../services/firestoreService';
 import { formatNumber } from '../utils/formatters';
 import { GOAL_PRESETS } from '../utils/constants';
+import { resolveUserTargets, isValidGoalType } from '../utils/resolveUserTargets';
 import { OBSERVABILITY_SETTINGS } from '../utils/observabilitySettings';
 import { isMembershipExpiringSoon } from '../utils/membership';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -121,8 +122,9 @@ export default function DashboardPage() {
   const { user, isAdmin } = useAuth();
   const { theme } = useTheme();
   const { activeUserId, activeUserData } = useActiveUser();
-  const { inputs, results, setAllInputs } = useCalculations({ persist: false, cacheKey: null });
+  const { setAllInputs } = useCalculations({ persist: false, cacheKey: null });
   const [client, setClient] = useState(null);
+  const [resolvedTargets, setResolvedTargets] = useState(() => resolveUserTargets(null, null));
   const [hasGoal, setHasGoal] = useState(false);
   const [targetsUpdatedAt, setTargetsUpdatedAt] = useState('');
   const [loadingData, setLoadingData] = useState(true);
@@ -198,6 +200,9 @@ export default function DashboardPage() {
 
       setClient(clientData);
 
+      const nextResolved = resolveUserTargets(goalData, clientData);
+      setResolvedTargets(nextResolved);
+
       setAllInputs({
         ...DASHBOARD_DEFAULT_INPUTS,
         weight: clientData?.weight?.value ?? DASHBOARD_DEFAULT_INPUTS.weight,
@@ -207,17 +212,14 @@ export default function DashboardPage() {
         age: clientData?.age ?? DASHBOARD_DEFAULT_INPUTS.age,
         gender: clientData?.gender ?? DASHBOARD_DEFAULT_INPUTS.gender,
         activityLevel: clientData?.activityLevel ?? DASHBOARD_DEFAULT_INPUTS.activityLevel,
-        goal: goalData?.goalType ?? clientData?.goal ?? DASHBOARD_DEFAULT_INPUTS.goal,
+        goal: isValidGoalType(nextResolved.goalType) ? nextResolved.goalType : DASHBOARD_DEFAULT_INPUTS.goal,
       });
 
-      const hasStoredGoal = Boolean(goalData && Number(goalData.targetCalories) > 0);
       const hasStoredCalculation = Boolean(
         latestCalculation && Number.isFinite(Number(latestCalculation.calories))
       );
-      setHasGoal(hasStoredGoal || hasStoredCalculation);
-      setTargetsUpdatedAt(
-        formatTimestampDate(latestCalculation?.createdAt || goalData?.startDate || clientData?.updatedAt)
-      );
+      setHasGoal(nextResolved.targetCalories > 0 || hasStoredCalculation);
+      setTargetsUpdatedAt(formatTimestampDate(nextResolved.updatedAt));
 
       setTodayFoodLogs(foodResult.status === 'fulfilled' && Array.isArray(foodResult.value) ? foodResult.value : []);
       setProgressEntries(
@@ -499,10 +501,13 @@ export default function DashboardPage() {
     },
   ];
 
+  const activeGoals = resolvedTargets;
+  const activeMacros = activeGoals.targetMacros;
+
   const macroData = [
-    { name: 'Protein', value: results.macros.protein, unit: 'g' },
-    { name: 'Carbs', value: results.macros.carbs, unit: 'g' },
-    { name: 'Fats', value: results.macros.fats, unit: 'g' },
+    { name: 'Protein', value: activeMacros.protein, unit: 'g' },
+    { name: 'Carbs', value: activeMacros.carbs, unit: 'g' },
+    { name: 'Fats', value: activeMacros.fats, unit: 'g' },
   ];
 
   const macroColors =
@@ -528,14 +533,14 @@ export default function DashboardPage() {
   const tooltipText = theme === 'dark' ? '#f8fafc' : '#0f172a';
 
   const macroCalories = {
-    protein: results.macros.protein * 4,
-    carbs: results.macros.carbs * 4,
-    fats: results.macros.fats * 9,
+    protein: activeMacros.protein * 4,
+    carbs: activeMacros.carbs * 4,
+    fats: activeMacros.fats * 9,
   };
   const macroSum = macroCalories.protein + macroCalories.carbs + macroCalories.fats;
-  const macroRoundingDiff = Math.round(macroSum - results.calories);
+  const macroRoundingDiff = Math.round(macroSum - activeGoals.targetCalories);
 
-  const goalPreset = GOAL_PRESETS[inputs.goal] ?? GOAL_PRESETS.maintain;
+  const goalPreset = GOAL_PRESETS[activeGoals.goalType] ?? GOAL_PRESETS.maintain;
   const goalAdjustmentLabel =
     goalPreset.calorieAdjust > 0
       ? `+${goalPreset.calorieAdjust} surplus`
@@ -560,8 +565,8 @@ export default function DashboardPage() {
 
   const proteinSecondary =
     latestWeightKg != null
-      ? `${(results.macros.protein / latestWeightKg).toFixed(1)} g/kg body weight`
-      : `${results.macros.carbs}g carbs · ${results.macros.fats}g fats`;
+      ? `${(activeMacros.protein / latestWeightKg).toFixed(1)} g/kg body weight`
+      : `${activeMacros.carbs}g carbs · ${activeMacros.fats}g fats`;
 
   const todayIntake = todayFoodLogs.reduce(
     (acc, entry) => ({
@@ -572,9 +577,11 @@ export default function DashboardPage() {
     }),
     { calories: 0, protein: 0, carbs: 0, fats: 0 }
   );
-  const intakeRemaining = results.calories - todayIntake.calories;
+  const intakeRemaining = activeGoals.targetCalories - todayIntake.calories;
   const intakeProgressPct =
-    results.calories > 0 ? clampPercent((todayIntake.calories / results.calories) * 100) : 0;
+    activeGoals.targetCalories > 0
+      ? clampPercent((todayIntake.calories / activeGoals.targetCalories) * 100)
+      : 0;
 
   const sortedProgressEntries = [...progressEntries].sort((a, b) =>
     String(a.date || '').localeCompare(String(b.date || ''))
@@ -633,7 +640,7 @@ export default function DashboardPage() {
               <h1 className="text-2xl font-bold text-text-primary truncate">Welcome back, {displayName}</h1>
               {!showClientEmptyState ? (
                 <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent-subtle px-3 py-1 text-xs font-medium text-accent">
-                  Goal: <span className="font-semibold capitalize">{goalPreset.label ?? inputs.goal}</span>
+                  Goal: <span className="font-semibold capitalize">{goalPreset.label ?? activeGoals.goalType}</span>
                 </span>
               ) : null}
             </div>
@@ -884,19 +891,19 @@ export default function DashboardPage() {
         <>
           <Motion.div {...fadeIn(0.2)}>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard icon={Flame} label="BMR" value={formatNumber(results.bmr)} sub="kcal / day at rest" />
-              <StatCard icon={Zap} label="TDEE" value={formatNumber(results.tdee)} sub="kcal / day total" />
+              <StatCard icon={Flame} label="BMR" value={formatNumber(activeGoals.bmr)} sub="kcal / day at rest" />
+              <StatCard icon={Zap} label="TDEE" value={formatNumber(activeGoals.tdee)} sub="kcal / day total" />
               <StatCard
                 icon={Target}
                 label="Daily Target"
-                value={formatNumber(results.calories)}
+                value={formatNumber(activeGoals.targetCalories)}
                 sub={`kcal / day · ${goalAdjustmentLabel}`}
                 prominent
               />
               <StatCard
                 icon={Beef}
                 label="Protein"
-                value={`${results.macros.protein}g`}
+                value={`${activeMacros.protein}g`}
                 sub={proteinSecondary}
               />
             </div>
@@ -923,7 +930,7 @@ export default function DashboardPage() {
                 <div className="mt-4">
                   <p className="text-xl font-black tabular-nums text-text-primary">
                     {formatNumber(todayIntake.calories)}
-                    <span className="text-sm font-semibold text-text-muted"> / {formatNumber(results.calories)} kcal</span>
+                    <span className="text-sm font-semibold text-text-muted"> / {formatNumber(activeGoals.targetCalories)} kcal</span>
                   </p>
                   <p className={`mt-0.5 text-xs font-medium tabular-nums ${intakeRemaining < 0 ? 'text-danger' : 'text-text-muted'}`}>
                     {intakeRemaining < 0
@@ -940,9 +947,9 @@ export default function DashboardPage() {
 
                 <div className="mt-4 grid grid-cols-3 gap-2.5">
                   {[
-                    { label: 'Protein', logged: todayIntake.protein, target: results.macros.protein, color: macroColors.protein },
-                    { label: 'Carbs', logged: todayIntake.carbs, target: results.macros.carbs, color: macroColors.carbs },
-                    { label: 'Fats', logged: todayIntake.fats, target: results.macros.fats, color: macroColors.fats },
+                    { label: 'Protein', logged: todayIntake.protein, target: activeMacros.protein, color: macroColors.protein },
+                    { label: 'Carbs', logged: todayIntake.carbs, target: activeMacros.carbs, color: macroColors.carbs },
+                    { label: 'Fats', logged: todayIntake.fats, target: activeMacros.fats, color: macroColors.fats },
                   ].map((macro) => {
                     const pct = macro.target > 0 ? clampPercent((macro.logged / macro.target) * 100) : 0;
                     return (
@@ -1163,7 +1170,7 @@ export default function DashboardPage() {
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                    <p className="text-2xl font-black tabular-nums text-text-primary">{formatNumber(results.calories)}</p>
+                    <p className="text-2xl font-black tabular-nums text-text-primary">{formatNumber(activeGoals.targetCalories)}</p>
                     <p className="text-xs text-text-muted tabular-nums">kcal / day</p>
                   </div>
                 </div>
@@ -1182,11 +1189,11 @@ export default function DashboardPage() {
                 <h2 className="text-lg font-semibold text-text-primary mb-4">Calorie Breakdown</h2>
                 <div className="space-y-5">
                   {[
-                    { label: 'Protein', grams: results.macros.protein, cal: macroCalories.protein, key: 'protein' },
-                    { label: 'Carbs', grams: results.macros.carbs, cal: macroCalories.carbs, key: 'carbs' },
-                    { label: 'Fats', grams: results.macros.fats, cal: macroCalories.fats, key: 'fats' },
+                    { label: 'Protein', grams: activeMacros.protein, cal: macroCalories.protein, key: 'protein' },
+                    { label: 'Carbs', grams: activeMacros.carbs, cal: macroCalories.carbs, key: 'carbs' },
+                    { label: 'Fats', grams: activeMacros.fats, cal: macroCalories.fats, key: 'fats' },
                   ].map((m) => {
-                    const pct = results.calories > 0 ? Math.round((m.cal / results.calories) * 100) : 0;
+                    const pct = activeGoals.targetCalories > 0 ? Math.round((m.cal / activeGoals.targetCalories) * 100) : 0;
                     return (
                       <div key={m.label} className="min-w-0">
                         <div className="flex justify-between gap-2 text-sm mb-1">
@@ -1208,9 +1215,9 @@ export default function DashboardPage() {
 
                 <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl border border-border-subtle bg-surface-muted/60 p-3 text-center">
                   {[
-                    { label: 'Protein kcal', value: macroCalories.protein, pct: results.calories > 0 ? Math.round((macroCalories.protein / results.calories) * 100) : 0 },
-                    { label: 'Carbs kcal', value: macroCalories.carbs, pct: results.calories > 0 ? Math.round((macroCalories.carbs / results.calories) * 100) : 0 },
-                    { label: 'Fats kcal', value: macroCalories.fats, pct: results.calories > 0 ? Math.round((macroCalories.fats / results.calories) * 100) : 0 },
+                    { label: 'Protein kcal', value: macroCalories.protein, pct: activeGoals.targetCalories > 0 ? Math.round((macroCalories.protein / activeGoals.targetCalories) * 100) : 0 },
+                    { label: 'Carbs kcal', value: macroCalories.carbs, pct: activeGoals.targetCalories > 0 ? Math.round((macroCalories.carbs / activeGoals.targetCalories) * 100) : 0 },
+                    { label: 'Fats kcal', value: macroCalories.fats, pct: activeGoals.targetCalories > 0 ? Math.round((macroCalories.fats / activeGoals.targetCalories) * 100) : 0 },
                   ].map((item) => (
                     <div key={item.label} className="min-w-0">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted truncate">{item.label}</p>

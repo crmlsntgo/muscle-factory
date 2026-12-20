@@ -22,6 +22,7 @@ import {
   getCalculations,
   getUserGoal,
   deleteCalculation,
+  updateUserClient,
 } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { formatNumber, formatDate } from '../utils/formatters';
@@ -48,23 +49,39 @@ const CTRL_CHARS_RE = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString
 
 const stripControlChars = (value) => value.replace(CTRL_CHARS_RE, '').replace(/[\r\n]/g, '');
 
+const normalizeEntryName = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+
+const buildInputFingerprint = (inputs, entryName) =>
+  JSON.stringify({
+    age: String(inputs.age ?? ''),
+    gender: inputs.gender ?? '',
+    weight: String(inputs.weight ?? ''),
+    weightUnit: inputs.weightUnit ?? '',
+    height: String(inputs.height ?? ''),
+    heightUnit: inputs.heightUnit ?? '',
+    activityLevel: inputs.activityLevel ?? '',
+    goal: inputs.goal ?? '',
+    name: normalizeEntryName(entryName),
+  });
+
 export default function CalculatorPage() {
   const { user } = useAuth();
   const { theme } = useTheme();
   const { activeUserId } = useActiveUser();
+  const isClientView = Boolean(activeUserId && activeUserId !== user?.uid);
   const { inputs, results, updateInput, setAllInputs } = useCalculations({
     cacheKey: 'fitcalc_calculator_inputs',
   });
   const [entryName, setEntryName] = useState('');
   const [saving, setSaving] = useState(false);
   const [alsoUpdateGoal, setAlsoUpdateGoal] = useState(true);
-  const [goalTouched, setGoalTouched] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [activeGoal, setActiveGoal] = useState(null);
   const [goalFilter, setGoalFilter] = useState('all');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
+  const [loadedRecord, setLoadedRecord] = useState(null);
   const [deleteModal, setDeleteModal] = useState({ open: false, calcId: null, calcName: '' });
   const [deleting, setDeleting] = useState(false);
   const [calcErrors, setCalcErrors] = useState({ age: '', weight: '', height: '' });
@@ -211,11 +228,56 @@ export default function CalculatorPage() {
     };
 
     setSaving(true);
+    const currentFingerprint = buildInputFingerprint(inputs, entryName);
+    const isUnchangedLoadedRecord = Boolean(
+      loadedRecord && currentFingerprint === loadedRecord.fingerprint
+    );
+    const goalPayloadBase = {
+      goalType: safeGoal,
+      targetCalories: safeResults.calories,
+      macroSplit: safeResults.macros,
+      bmr: safeResults.bmr,
+      tdee: safeResults.tdee,
+      source: 'calculator',
+    };
+
+    const syncProfileGoal = async () => {
+      if (isClientView) return;
+      try {
+        await updateUserClient(currentUserId, { goal: safeGoal });
+      } catch {
+        console.error('Failed to sync profile goal');
+      }
+    };
+
     try {
-      const tasks = [
-        saveCalculation({
-          userId: currentUserId,
-          name: normalizedName,
+      if (isUnchangedLoadedRecord && alsoUpdateGoal) {
+        await setUserGoal(currentUserId, {
+          ...goalPayloadBase,
+          sourceCalculationId: loadedRecord.id,
+        });
+        await syncProfileGoal();
+        toast.success('Active Dashboard goal updated!');
+        fetchActiveGoal();
+        return;
+      }
+
+      if (isUnchangedLoadedRecord && !alsoUpdateGoal) {
+        toast('Already saved in calculation history');
+        return;
+      }
+
+      const savedCalcId = await saveCalculation({
+        userId: currentUserId,
+        name: normalizedName,
+        age: inputs.age,
+        gender: inputs.gender,
+        weight: inputs.weight,
+        weightUnit: inputs.weightUnit,
+        height: inputs.height,
+        heightUnit: inputs.heightUnit,
+        activityLevel: inputs.activityLevel,
+        inputSnapshot: {
           age: inputs.age,
           gender: inputs.gender,
           weight: inputs.weight,
@@ -223,42 +285,27 @@ export default function CalculatorPage() {
           height: inputs.height,
           heightUnit: inputs.heightUnit,
           activityLevel: inputs.activityLevel,
-          inputSnapshot: {
-            age: inputs.age,
-            gender: inputs.gender,
-            weight: inputs.weight,
-            weightUnit: inputs.weightUnit,
-            height: inputs.height,
-            heightUnit: inputs.heightUnit,
-            activityLevel: inputs.activityLevel,
-            goal: safeGoal,
-          },
-          bmr: safeResults.bmr,
-          tdee: safeResults.tdee,
-          calories: safeResults.calories,
-          macros: safeResults.macros,
           goal: safeGoal,
-        }),
-      ];
+        },
+        bmr: safeResults.bmr,
+        tdee: safeResults.tdee,
+        calories: safeResults.calories,
+        macros: safeResults.macros,
+        goal: safeGoal,
+      });
 
       if (alsoUpdateGoal) {
-        tasks.push(
-          setUserGoal(currentUserId, {
-            goalType: safeGoal,
-            targetCalories: safeResults.calories,
-            macroSplit: safeResults.macros,
-          })
-        );
-      }
-
-      await Promise.all(tasks);
-
-      if (alsoUpdateGoal) {
+        await setUserGoal(currentUserId, {
+          ...goalPayloadBase,
+          sourceCalculationId: savedCalcId || null,
+        });
+        await syncProfileGoal();
         toast.success('Calculation saved and Dashboard goal updated!');
         fetchActiveGoal();
       } else {
         toast.success('Calculation saved to history only');
       }
+      setLoadedRecord({ id: savedCalcId || null, fingerprint: currentFingerprint });
       await fetchHistory();
     } catch {
       toast.error('Failed to save');
@@ -478,23 +525,48 @@ export default function CalculatorPage() {
   const activeGoalType = activeGoal?.goalType || null;
   const activeGoalCalories = Number(activeGoal?.targetCalories) || null;
 
+  const activeCalculationId = useMemo(() => {
+    if (!activeGoal || !history.length) return null;
+    const activeSourceId = activeGoal.sourceCalculationId;
+    if (activeSourceId && history.some((row) => row.id === activeSourceId)) {
+      return activeSourceId;
+    }
+    const match = history.find((row) => {
+      const rowGoal = row.goal || row.inputSnapshot?.goal || '';
+      return rowGoal === activeGoalType && Number(row.calories) === activeGoalCalories;
+    });
+    return match ? match.id : null;
+  }, [activeGoal, activeGoalType, activeGoalCalories, history]);
+
   const handleSetActiveGoalFromHistory = async (record) => {
     if (!currentUserId || !record?.id) return;
     const recordGoal = record.goal || record.inputSnapshot?.goal || safeGoal;
-    if (recordGoal === activeGoalType && Number(record.calories) === activeGoalCalories) {
+    const validGoal = Object.prototype.hasOwnProperty.call(GOAL_PRESETS, recordGoal) ? recordGoal : 'maintain';
+    if (record.id === activeCalculationId) {
       toast('This calculation is already your active Dashboard goal');
       return;
     }
     try {
       await setUserGoal(currentUserId, {
-        goalType: Object.prototype.hasOwnProperty.call(GOAL_PRESETS, recordGoal) ? recordGoal : 'maintain',
+        goalType: validGoal,
         targetCalories: Math.max(0, Math.round(Number(record.calories) || 0)),
         macroSplit: {
           protein: Math.max(0, Math.round(Number(record.macros?.protein) || 0)),
           carbs: Math.max(0, Math.round(Number(record.macros?.carbs) || 0)),
           fats: Math.max(0, Math.round(Number(record.macros?.fats) || 0)),
         },
+        bmr: Math.max(0, Math.round(Number(record.bmr) || 0)),
+        tdee: Math.max(0, Math.round(Number(record.tdee) || 0)),
+        source: 'calculator',
+        sourceCalculationId: record.id,
       });
+      if (!isClientView) {
+        try {
+          await updateUserClient(currentUserId, { goal: validGoal });
+        } catch {
+          console.error('Failed to sync profile goal');
+        }
+      }
       toast.success('Dashboard goal updated');
       fetchActiveGoal();
     } catch {
@@ -504,10 +576,22 @@ export default function CalculatorPage() {
   };
 
   useEffect(() => {
-    if (!goalTouched) {
-      setAlsoUpdateGoal(!entryName.trim());
-    }
-  }, [entryName, goalTouched]);
+    setAlsoUpdateGoal(!entryName.trim());
+  }, [entryName]);
+
+  const currentFingerprint = buildInputFingerprint(inputs, entryName);
+  const isUnchangedLoadedRecord = Boolean(
+    loadedRecord && currentFingerprint === loadedRecord.fingerprint
+  );
+  const saveButtonLabel = saving
+    ? 'Saving…'
+    : isUnchangedLoadedRecord && alsoUpdateGoal
+      ? 'Set Loaded as Dashboard Goal'
+      : isUnchangedLoadedRecord && !alsoUpdateGoal
+        ? 'Already Saved'
+        : alsoUpdateGoal
+          ? 'Save & Update Dashboard Goal'
+          : 'Save to History Only';
 
   const weightUnitHint =
     Number.isFinite(Number(inputs.weight)) && Number(inputs.weight) > 0
@@ -551,8 +635,7 @@ export default function CalculatorPage() {
 
   const handleLoadHistoryRecord = (record) => {
     const snapshot = record.inputSnapshot || {};
-
-    setAllInputs({
+    const nextInputs = {
       age: coerceNumber(snapshot.age ?? record.age, inputs.age),
       gender: snapshot.gender || record.gender || inputs.gender,
       weight: coerceNumber(snapshot.weight ?? record.weight, inputs.weight),
@@ -561,12 +644,16 @@ export default function CalculatorPage() {
       heightUnit: snapshot.heightUnit || record.heightUnit || inputs.heightUnit,
       activityLevel: snapshot.activityLevel || record.activityLevel || inputs.activityLevel,
       goal: snapshot.goal || record.goal || inputs.goal,
-    });
+    };
+    const nextName = (record.name || '').trim();
 
+    setAllInputs(nextInputs);
+    setLoadedRecord({ id: record.id, fingerprint: buildInputFingerprint(nextInputs, nextName) });
+    setAlsoUpdateGoal(false);
     setCustomTargetKg(null);
     setTargetWeightDraft(null);
     setTargetWeightError('');
-    setEntryName((record.name || '').trim());
+    setEntryName(nextName);
     toast.success('Calculation loaded for editing');
   };
 
@@ -847,13 +934,15 @@ export default function CalculatorPage() {
                 type="checkbox"
                 checked={alsoUpdateGoal}
                 onChange={(e) => {
-                  setGoalTouched(true);
-                  setAlsoUpdateGoal(e.target.checked);
+                                setAlsoUpdateGoal(e.target.checked);
                 }}
                 className="mt-0.5 h-4 w-4 rounded border-border-default text-accent focus:ring-accent"
               />
               <span>
                 <span className="block font-semibold text-text-primary">Also update my active Dashboard goal</span>
+                <span className="block text-[11px] text-text-muted mt-0.5">
+                  Updates your Dashboard &amp; Nutrition targets (and syncs your Profile goal).
+                </span>
                 {entryName.trim() ? (
                   <span className="block text-[11px] text-text-muted mt-0.5">
                     Named calculations default to history-only so guest or client entries don&apos;t overwrite your goal.
@@ -864,14 +953,10 @@ export default function CalculatorPage() {
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || (isUnchangedLoadedRecord && !alsoUpdateGoal)}
               className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shadow-sm shadow-red-600/20 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {saving
-                ? 'Saving…'
-                : alsoUpdateGoal
-                  ? 'Save & Update Dashboard Goal'
-                  : 'Save to History Only'}
+              {saveButtonLabel}
             </button>
             </form>
 
@@ -1209,8 +1294,7 @@ export default function CalculatorPage() {
               <div className="space-y-3 md:hidden">
                 {paginatedHistory.map((h) => {
                   const hGoal = h.goal || h.inputSnapshot?.goal || '';
-                  const isActiveGoalRow =
-                    activeGoalType && hGoal === activeGoalType && Number(h.calories) === activeGoalCalories;
+                  const isActiveGoalRow = h.id === activeCalculationId;
                   return (
                     <div
                       key={h.id}
@@ -1314,8 +1398,7 @@ export default function CalculatorPage() {
                   <tbody>
                     {paginatedHistory.map((h) => {
                       const hGoal = h.goal || h.inputSnapshot?.goal || '';
-                      const isActiveGoalRow =
-                        activeGoalType && hGoal === activeGoalType && Number(h.calories) === activeGoalCalories;
+                      const isActiveGoalRow = h.id === activeCalculationId;
                       return (
                         <tr
                           key={h.id}

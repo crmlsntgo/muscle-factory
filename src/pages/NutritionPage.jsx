@@ -19,7 +19,7 @@ import {
 } from '../services/firestoreService';
 import { validateNutritionLog } from '../utils/validators';
 import { formatNumber } from '../utils/formatters';
-import { calculateAll } from '../utils/calculators';
+import { resolveUserTargets } from '../utils/resolveUserTargets';
 import {
   MEAL_FREQUENCY_OPTIONS,
   WORKOUT_TIMING_OPTIONS,
@@ -140,73 +140,9 @@ const shortLocalDate = (raw) => {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
-const toTimestampMs = (value) => {
-  if (!value) return 0;
-  if (typeof value === 'number') return value;
-  if (typeof value.toMillis === 'function') return value.toMillis();
-
-  const seconds = value.seconds ?? 0;
-  const nanoseconds = value.nanoseconds ?? 0;
-  return seconds * 1000 + Math.floor(nanoseconds / 1_000_000);
-};
-
 const toNumber = (value, fallback = 0) => {
   const num = Number(value);
   return Number.isFinite(num) ? num : fallback;
-};
-
-const buildCalculationInputs = (profile, fallbackGoal = 'maintain') => ({
-  weight: toNumber(profile?.weight?.value, 70),
-  weightUnit: profile?.weight?.unit || 'kg',
-  height: toNumber(profile?.height?.value, 170),
-  heightUnit: profile?.height?.unit || 'cm',
-  age: toNumber(profile?.age, 25),
-  gender: profile?.gender || 'male',
-  activityLevel: profile?.activityLevel || 'moderate',
-  goal: profile?.goal || fallbackGoal || 'maintain',
-});
-
-const normalizeMacroSplit = (macroSplit) => {
-  if (!macroSplit) return null;
-
-  const normalized = {
-    protein: toNumber(macroSplit.protein, 0),
-    carbs: toNumber(macroSplit.carbs, 0),
-    fats: toNumber(macroSplit.fats, 0),
-  };
-
-  if (normalized.protein <= 0 && normalized.carbs <= 0 && normalized.fats <= 0) return null;
-  return normalized;
-};
-
-const resolveTargetsFromGoalAndProfile = (goalData, profileData) => {
-  const profileCalc = profileData ? calculateAll(buildCalculationInputs(profileData, goalData?.goalType)) : null;
-  const profileTargetMacros = normalizeMacroSplit(profileCalc?.macros);
-
-  const profileTargets = profileCalc
-    ? {
-        targetCalories: toNumber(profileCalc.calories, 0),
-        targetMacros: profileTargetMacros || EMPTY_TARGET_MACROS,
-      }
-    : null;
-
-  const goalTargetMacros = normalizeMacroSplit(goalData?.macroSplit);
-  const profileUpdatedAtMs = toTimestampMs(profileData?.updatedAt);
-  const goalStartMs = toTimestampMs(goalData?.startDate);
-  const profileGoalChanged = Boolean(profileData?.goal && goalData?.goalType && profileData.goal !== goalData.goalType);
-
-  const shouldUseProfileTargets =
-    Boolean(profileTargets) && (!goalData || profileGoalChanged || profileUpdatedAtMs > goalStartMs || !goalTargetMacros);
-
-  const targetCalories = shouldUseProfileTargets
-    ? toNumber(profileTargets?.targetCalories, 0)
-    : toNumber(goalData?.targetCalories, toNumber(profileTargets?.targetCalories, 0));
-
-  const targetMacros = shouldUseProfileTargets
-    ? profileTargets?.targetMacros || EMPTY_TARGET_MACROS
-    : goalTargetMacros || profileTargets?.targetMacros || EMPTY_TARGET_MACROS;
-
-  return { targetCalories, targetMacros };
 };
 
 function MacroSummaryCard({
@@ -1049,15 +985,13 @@ export default function NutritionPage() {
     [logs, form.date, currentUserId]
   );
 
-  const { targetCalories: targetCal, targetMacros } = useMemo(
-    () => resolveTargetsFromGoalAndProfile(goal, profileSnapshot),
+  const resolved = useMemo(
+    () => resolveUserTargets(goal, profileSnapshot),
     [goal, profileSnapshot]
   );
-
-  const resolvedGoalType = (() => {
-    const candidate = goal?.goalType || profileSnapshot?.goal || 'maintain';
-    return ['cut', 'maintain', 'leanBulk', 'bulk'].includes(candidate) ? candidate : 'maintain';
-  })();
+  const targetCal = resolved.targetCalories;
+  const targetMacros = resolved.targetMacros;
+  const resolvedGoalType = resolved.goalType;
   const bodyWeightKg = (() => {
     const rawWeight = toNumber(profileSnapshot?.weight?.value, 0);
     if (rawWeight <= 0) return null;
@@ -1140,7 +1074,7 @@ export default function NutritionPage() {
         resolveProfileSnapshot(selectedUserId),
       ]);
 
-      const targets = resolveTargetsFromGoalAndProfile(selectedGoal, selectedProfile);
+      const targets = resolveUserTargets(selectedGoal, selectedProfile);
       setSelectedClientSummary({
         userId: selectedUserId,
         name: getEntryOwnerName(entry),

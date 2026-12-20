@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useTheme } from '../context/useTheme';
-import { getUserClient, updateUserClient } from '../services/firestoreService';
+import { getUserClient, updateUserClient, getUserGoal, setUserGoal } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { validateClientInputs } from '../utils/validators';
 import { calculateAll } from '../utils/calculators';
@@ -78,6 +78,7 @@ export default function ProfilePage() {
   const [form, setForm] = useState(initialForm);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [userClient, setUserClient] = useState(null);
+  const [activeGoal, setActiveGoal] = useState(null);
   const [errors, setErrors] = useState({ name: '', email: '', age: '', weight: '', height: '', goal: '' });
   const nameRef = useRef(null);
   const ageRef = useRef(null);
@@ -97,9 +98,13 @@ export default function ProfilePage() {
       if (!user) return;
       setLoading(true);
       try {
-        const userClientData = await getUserClient(user.uid);
+        const [userClientData, goalData] = await Promise.all([
+          getUserClient(user.uid),
+          getUserGoal(user.uid).catch(() => null),
+        ]);
         if (!mountedRef.current) return;
         setUserClient(userClientData);
+        setActiveGoal(goalData || null);
         if (userClientData) {
           const loaded = {
             name: userClientData.name || user.displayName || '',
@@ -241,6 +246,38 @@ export default function ProfilePage() {
       };
 
       await updateUserClient(user.uid, profileData);
+
+      const savedCalc = calculateAll({
+        weight: profileData.weight.value,
+        weightUnit: profileData.weight.unit,
+        height: profileData.height.value,
+        heightUnit: profileData.height.unit,
+        age: profileData.age,
+        gender: profileData.gender,
+        activityLevel: profileData.activityLevel,
+        goal: profileData.goal,
+      });
+      await setUserGoal(user.uid, {
+        goalType: profileData.goal,
+        targetCalories: Math.round(savedCalc.calories),
+        macroSplit: {
+          protein: Math.round(savedCalc.macros.protein),
+          carbs: Math.round(savedCalc.macros.carbs),
+          fats: Math.round(savedCalc.macros.fats),
+        },
+        bmr: Math.round(savedCalc.bmr),
+        tdee: Math.round(savedCalc.tdee),
+        source: 'profile',
+        sourceCalculationId: null,
+      });
+
+      setActiveGoal({
+        goalType: profileData.goal,
+        targetCalories: Math.round(savedCalc.calories),
+        source: 'profile',
+        sourceCalculationId: null,
+      });
+
       await refreshAccountName();
       toast.success('Profile updated!');
       const updated = { ...form, name: cleanedName };
@@ -271,9 +308,34 @@ export default function ProfilePage() {
     goal: form.goal || savedSnapshot?.goal || 'maintain',
   };
   const baseline = calculateAll(baselineInputs);
+  const savedProfileBaseline = savedSnapshot
+    ? calculateAll({
+        weight: toSafeNum(savedSnapshot.weightValue) || 70,
+        weightUnit: savedSnapshot.weightUnit || 'kg',
+        height: toSafeNum(savedSnapshot.heightValue) || 170,
+        heightUnit: savedSnapshot.heightUnit || 'cm',
+        age: Number(savedSnapshot.age) || 25,
+        gender: savedSnapshot.gender || 'male',
+        activityLevel: savedSnapshot.activityLevel || 'moderate',
+        goal: savedSnapshot.goal || 'maintain',
+      })
+    : null;
+  const goalDocCalories = Number(activeGoal?.targetCalories) || 0;
+  const activeGoalIsCalculator =
+    activeGoal?.source === 'calculator' || activeGoal?.sourceCalculationId != null;
+  const activeGoalDiffersFromBaseline =
+    Boolean(activeGoal) &&
+    goalDocCalories > 0 &&
+    savedProfileBaseline &&
+    Math.abs(goalDocCalories - Math.round(savedProfileBaseline.calories)) > 25;
+  const showGoalDriftNote = (activeGoalIsCalculator || activeGoalDiffersFromBaseline) && !isDirty;
   const bmi = baseline.heightCm > 0 ? baseline.weightKg / ((baseline.heightCm / 100) ** 2) : 0;
   const macroCalTotal = baseline.macros.protein * 4 + baseline.macros.carbs * 4 + baseline.macros.fats * 9;
   const macroTotal = macroCalTotal > 0 ? macroCalTotal : 1;
+  const macroColors =
+    theme === 'dark'
+      ? { protein: '#ef4444', carbs: '#818cf8', fats: '#f59e0b' }
+      : { protein: '#dc2626', carbs: '#4f46e5', fats: '#d97706' };
 
   const shouldReduce = useReducedMotion();
   const fadeIn = (delay = 0) =>
@@ -471,24 +533,29 @@ export default function ProfilePage() {
                 </div>
               </div>
               <div className="mt-4">
+                {showGoalDriftNote ? (
+                  <p className="mb-3 rounded-xl border border-border-subtle bg-surface-muted px-3 py-2 text-[11px] leading-relaxed text-text-secondary">
+                    Dashboard &amp; Nutrition are currently using your saved Calculator target ({goalDocCalories} kcal). Save Profile to switch back to your profile metrics.
+                  </p>
+                ) : null}
                 <div className="h-2 rounded-full overflow-hidden flex bg-surface-muted">
-                  <div style={{ width: `${Math.min((baseline.macros.protein * 4) / macroTotal * 100, 100)}%`, backgroundColor: theme === 'dark' ? '#ef4444' : '#dc2626' }} />
-                  <div style={{ width: `${Math.min((baseline.macros.carbs * 4) / macroTotal * 100, 100)}%`, backgroundColor: theme === 'dark' ? '#e2e8f0' : '#1e293b' }} />
-                  <div style={{ width: `${Math.min((baseline.macros.fats * 9) / macroTotal * 100, 100)}%`, backgroundColor: theme === 'dark' ? '#f59e0b' : '#d97706' }} />
+                  <div style={{ width: `${Math.min((baseline.macros.protein * 4) / macroTotal * 100, 100)}%`, backgroundColor: macroColors.protein }} />
+                  <div style={{ width: `${Math.min((baseline.macros.carbs * 4) / macroTotal * 100, 100)}%`, backgroundColor: macroColors.carbs }} />
+                  <div style={{ width: `${Math.min((baseline.macros.fats * 9) / macroTotal * 100, 100)}%`, backgroundColor: macroColors.fats }} />
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs tabular-nums">
                   <div className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: theme === 'dark' ? '#ef4444' : '#dc2626' }} aria-hidden="true" />
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.protein }} aria-hidden="true" />
                     <span className="text-text-secondary">Protein {baseline.macros.protein}g</span>
                     <span className="text-text-muted">{Math.round((baseline.macros.protein * 4) / macroTotal * 100)}%</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: theme === 'dark' ? '#e2e8f0' : '#1e293b' }} aria-hidden="true" />
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.carbs }} aria-hidden="true" />
                     <span className="text-text-secondary">Carbs {baseline.macros.carbs}g</span>
                     <span className="text-text-muted">{Math.round((baseline.macros.carbs * 4) / macroTotal * 100)}%</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: theme === 'dark' ? '#f59e0b' : '#d97706' }} aria-hidden="true" />
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.fats }} aria-hidden="true" />
                     <span className="text-text-secondary">Fats {baseline.macros.fats}g</span>
                     <span className="text-text-muted">{Math.round((baseline.macros.fats * 9) / macroTotal * 100)}%</span>
                   </div>
@@ -515,7 +582,7 @@ export default function ProfilePage() {
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="block text-sm text-text-secondary" htmlFor="profile-name">Name *</label>
                     {form.name.length >= 64 ? (
-                      <span className={`tabular-nums text-[11px] ${form.name.length === PROFILE_LIMITS.name.max ? 'text-red-400' : 'text-text-muted'}`}>
+                      <span className={`tabular-nums text-[11px] ${form.name.length === PROFILE_LIMITS.name.max ? 'text-danger' : 'text-text-muted'}`}>
                         {form.name.length} / {PROFILE_LIMITS.name.max}
                       </span>
                     ) : null}
@@ -535,7 +602,7 @@ export default function ProfilePage() {
                     required
                   />
                   {errors.name ? (
-                    <p id="profile-name-error" role="alert" className="mt-1.5 text-xs text-red-400">{errors.name}</p>
+                    <p id="profile-name-error" role="alert" className="mt-1.5 text-xs text-danger">{errors.name}</p>
                   ) : null}
                 </div>
 
@@ -558,7 +625,7 @@ export default function ProfilePage() {
                     </span>
                   </div>
                   {errors.email ? (
-                    <p id="profile-email-error" role="alert" className="mt-1.5 text-xs text-red-400">{errors.email}</p>
+                    <p id="profile-email-error" role="alert" className="mt-1.5 text-xs text-danger">{errors.email}</p>
                   ) : null}
                   <p className="text-xs text-text-muted mt-1">Email is linked to your account and cannot be edited here.</p>
                 </div>
@@ -612,7 +679,7 @@ export default function ProfilePage() {
                     placeholder="25"
                   />
                   {errors.age ? (
-                    <p id="profile-age-error" role="alert" className="mt-1.5 text-xs text-red-400">{errors.age}</p>
+                    <p id="profile-age-error" role="alert" className="mt-1.5 text-xs text-danger">{errors.age}</p>
                   ) : null}
                 </div>
 
@@ -655,7 +722,7 @@ export default function ProfilePage() {
                       </div>
                     </div>
                     {errors.weight ? (
-                      <p id="profile-weight-error" role="alert" className="mt-1.5 text-xs text-red-400">{errors.weight}</p>
+                      <p id="profile-weight-error" role="alert" className="mt-1.5 text-xs text-danger">{errors.weight}</p>
                     ) : null}
                   </div>
                   <div>
@@ -696,7 +763,7 @@ export default function ProfilePage() {
                       </div>
                     </div>
                     {errors.height ? (
-                      <p id="profile-height-error" role="alert" className="mt-1.5 text-xs text-red-400">{errors.height}</p>
+                      <p id="profile-height-error" role="alert" className="mt-1.5 text-xs text-danger">{errors.height}</p>
                     ) : null}
                   </div>
                 </div>
