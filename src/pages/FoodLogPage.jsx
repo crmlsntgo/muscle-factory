@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useTheme } from '../context/useTheme';
-import { getFoodLogs, saveFoodLog, deleteFoodLog, getCustomFoods, createCustomFood, updateCustomFood, deleteCustomFood } from '../services/firestoreService';
+import { getFoodLogs, saveFoodLog, deleteFoodLog, getCustomFoods, createCustomFood, updateCustomFood, deleteCustomFood, getUserGoal, getUserClient } from '../services/firestoreService';
 import { FOOD_DATABASE, FOOD_CATEGORIES } from '../utils/foodDatabase';
 import { formatNumber, todayString } from '../utils/formatters';
+import { resolveUserTargets } from '../utils/resolveUserTargets';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import toast from 'react-hot-toast';
 import { createPortal } from 'react-dom';
-import { HiOutlinePlus, HiOutlineTrash, HiOutlineSearch, HiOutlineX, HiOutlinePencil } from 'react-icons/hi';
-import { Scale, Cookie, Package } from 'lucide-react';
+import { HiOutlinePlus, HiOutlineTrash, HiOutlineSearch, HiOutlineX, HiOutlinePencil, HiOutlineCheck } from 'react-icons/hi';
+import { UtensilsCrossed } from 'lucide-react';
 import { motion as Motion, useReducedMotion } from 'motion/react';
 
 const MEASUREMENT_TYPES = [
@@ -65,6 +66,59 @@ const toSafeNum = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+const getDefaultAmountForFood = (food) =>
+  food.measurementType === 'grams'
+    ? String(toSafeNum(food.servingSize) > 0 ? toSafeNum(food.servingSize) : 100)
+    : '1';
+
+const validateAmountInput = (rawAmount) => {
+  const amountNum = Number(rawAmount);
+  if (!rawAmount || rawAmount === '.' || !Number.isFinite(amountNum) || amountNum <= 0) {
+    return 'Enter a valid amount';
+  }
+  if (amountNum < FOOD_LIMITS.amount.min || amountNum > FOOD_LIMITS.amount.max) {
+    return `Amount must be between ${FOOD_LIMITS.amount.min} and ${FOOD_LIMITS.amount.max}`;
+  }
+  return '';
+};
+
+const computeLogEntry = (food, amountNum) => {
+  const inputVal = toSafeNum(amountNum);
+  let multiplier;
+  let servingLabel;
+  let portionVal;
+
+  if (food.measurementType === 'grams') {
+    const baseSize = toSafeNum(food.servingSize) > 0 ? toSafeNum(food.servingSize) : 100;
+    multiplier = inputVal / baseSize;
+    servingLabel = `${inputVal}g`;
+    portionVal = 1;
+  } else {
+    multiplier = inputVal;
+    portionVal = multiplier;
+    servingLabel = food.measurementType === 'piece'
+      ? multiplier === 1 ? '1 piece' : `${multiplier} pieces`
+      : multiplier === 1 ? '1 serving' : `${multiplier} servings`;
+  }
+
+  return {
+    foodId: food.id,
+    foodName: food.name,
+    portion: portionVal,
+    serving: servingLabel,
+    calories: toSafeNum(food.calories) * multiplier,
+    protein: toSafeNum(food.protein) * multiplier,
+    carbs: toSafeNum(food.carbs) * multiplier,
+    fats: toSafeNum(food.fats) * multiplier,
+  };
+};
+
+const getMeasurementLabel = (food) => {
+  if (food.measurementType === 'grams') return 'g';
+  if (food.measurementType === 'piece') return 'piece(s)';
+  return 'serving(s)';
+};
+
 const normalizeServingDisplay = (serving) => {
   const s = String(serving || '');
   if (s.endsWith('1 servings')) return `${s.slice(0, -10)}1 serving`;
@@ -97,14 +151,13 @@ export default function FoodLogPage() {
   const [logs, setLogs] = useState([]);
   const [customFoods, setCustomFoods] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showBatchModal, setShowBatchModal] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [sourceFilter, setSourceFilter] = useState('all');
-  const [selectedFood, setSelectedFood] = useState(null);
-  const [amount, setAmount] = useState('1');
-  const [amountError, setAmountError] = useState('');
+  const [selectedItems, setSelectedItems] = useState({});
+  const [resolvedTargets, setResolvedTargets] = useState(() => resolveUserTargets(null, null));
   const [saving, setSaving] = useState(false);
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, foodName: '' });
   const [deleteFoodModal, setDeleteFoodModal] = useState({ open: false, foodId: null, foodName: '' });
@@ -141,30 +194,68 @@ export default function FoodLogPage() {
     };
   }, []);
 
-  const fetchLogs = async () => {
+  const fetchLogs = useCallback(async () => {
     if (!mountedRef.current) return;
     try {
-      const [logsData, customFoodsData] = await Promise.all([
+      const [logsResult, customFoodsResult, goalResult, clientResult] = await Promise.allSettled([
         getFoodLogs(currentUserId, todayString()),
         getCustomFoods(user?.uid || currentUserId),
+        getUserGoal(currentUserId),
+        getUserClient(currentUserId),
       ]);
       if (!mountedRef.current) return;
+
+      const logsData = logsResult.status === 'fulfilled' && Array.isArray(logsResult.value) ? logsResult.value : [];
+      const customFoodsData =
+        customFoodsResult.status === 'fulfilled' && Array.isArray(customFoodsResult.value)
+          ? customFoodsResult.value
+          : [];
+      const goalData = goalResult.status === 'fulfilled' ? goalResult.value : null;
+      const clientData = clientResult.status === 'fulfilled' ? clientResult.value : null;
+
       setLogs(logsData);
       setCustomFoods(customFoodsData);
+      setResolvedTargets(resolveUserTargets(goalData, clientData));
+
+      const customById = new Map(
+        customFoodsData.map((food) => [
+          food.id,
+          { ...food, category: resolveCategoryLabel(food.category), isCustom: true },
+        ])
+      );
+      const builtinById = new Map(FOOD_DATABASE.map((food) => [food.id, food]));
+
+      setSelectedItems((prev) => {
+        const next = {};
+        Object.entries(prev).forEach(([id, item]) => {
+          if (item.food?.isCustom) {
+            const updatedFood = customById.get(id);
+            if (!updatedFood) return;
+            next[id] = { ...item, food: updatedFood };
+            return;
+          }
+          next[id] = { ...item, food: builtinById.get(id) || item.food };
+        });
+        return next;
+      });
+
+      if ([logsResult, customFoodsResult].some((result) => result.status === 'rejected')) {
+        console.error('Failed to load some food log data');
+      }
     } catch {
       console.error('Failed to load food logs');
       if (mountedRef.current) toast.error('Failed to load data');
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  };
+  }, [currentUserId, user?.uid]);
 
   useEffect(() => {
     if (currentUserId) {
       setLoading(true);
       fetchLogs();
     }
-  }, [currentUserId]);
+  }, [currentUserId, fetchLogs]);
 
   const allFoods = [
     ...FOOD_DATABASE,
@@ -182,19 +273,82 @@ export default function FoodLogPage() {
     return matchesSearch && matchesCategory && matchesSource;
   });
 
-  const handleAddClick = (food) => {
-    setSelectedFood(food);
-    setAmount(food.measurementType === 'grams' ? '100' : '1');
-    setAmountError('');
-    setShowAddModal(true);
+  const handleToggleSelect = (food) => {
+    setSelectedItems((prev) => {
+      if (prev[food.id]) {
+        const next = { ...prev };
+        delete next[food.id];
+        return next;
+      }
+      return {
+        ...prev,
+        [food.id]: { food, amount: getDefaultAmountForFood(food), error: '' },
+      };
+    });
   };
 
-  const handleCloseModal = () => {
-    setShowAddModal(false);
-    setSelectedFood(null);
-    setAmount('1');
-    setAmountError('');
+  const selectedEntries = useMemo(() => Object.values(selectedItems), [selectedItems]);
+  const selectedCount = selectedEntries.length;
+
+  const batchPreview = useMemo(
+    () =>
+      selectedEntries.reduce(
+        (acc, item) => {
+          const amountNum = Number(item.amount);
+          if (!item.amount || item.amount === '.' || !Number.isFinite(amountNum) || amountNum <= 0) {
+            return acc;
+          }
+          const computed = computeLogEntry(item.food, amountNum);
+          return {
+            calories: acc.calories + computed.calories,
+            protein: acc.protein + computed.protein,
+            carbs: acc.carbs + computed.carbs,
+            fats: acc.fats + computed.fats,
+          };
+        },
+        { calories: 0, protein: 0, carbs: 0, fats: 0 }
+      ),
+    [selectedEntries]
+  );
+
+  const handleClearSelection = () => {
+    if (saving) return;
+    setSelectedItems({});
   };
+
+  const handleUpdateSelectionAmount = (id, rawValue) => {
+    const cleaned = sanitizeDecimal(rawValue, 8);
+    setSelectedItems((prev) => {
+      if (!prev[id]) return prev;
+      return {
+        ...prev,
+        [id]: { ...prev[id], amount: cleaned, error: validateAmountInput(cleaned) },
+      };
+    });
+  };
+
+  const handleRemoveSelection = (id) => {
+    if (saving) return;
+    setSelectedItems((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleOpenBatchModal = () => {
+    if (!selectedCount) return;
+    setShowBatchModal(true);
+  };
+
+  const handleCloseBatchModal = () => {
+    if (saving) return;
+    setShowBatchModal(false);
+  };
+
+  const batchHasInvalid = selectedEntries.some(
+    (item) => !item.amount || Boolean(validateAmountInput(item.amount))
+  );
 
   const handleCreateClick = () => {
     setEditingFood(null);
@@ -353,60 +507,65 @@ export default function FoodLogPage() {
     }
   };
 
-  const handleSaveFood = async () => {
+  const handleBatchSaveFoods = async () => {
     if (saving) return;
-    if (!selectedFood) return;
+    const entries = Object.values(selectedItems);
+    if (!entries.length) return;
 
-    const amountNum = Number(amount);
-    if (!amount || amount === '.' || !Number.isFinite(amountNum) || amountNum <= 0) {
-      setAmountError('Enter a valid amount');
+    const invalid = entries.find((item) => validateAmountInput(item.amount));
+    if (invalid) {
+      setSelectedItems((prev) => {
+        const next = { ...prev };
+        entries.forEach((item) => {
+          const error = validateAmountInput(item.amount);
+          if (next[item.food.id]) next[item.food.id] = { ...next[item.food.id], error };
+        });
+        return next;
+      });
       return;
     }
-    if (amountNum < FOOD_LIMITS.amount.min || amountNum > FOOD_LIMITS.amount.max) {
-      setAmountError(`Amount must be between ${FOOD_LIMITS.amount.min} and ${FOOD_LIMITS.amount.max}`);
-      return;
-    }
-    setAmountError('');
 
     setSaving(true);
     try {
-      const inputVal = amountNum;
+      const results = await Promise.allSettled(
+        entries.map((item) =>
+          saveFoodLog({
+            userId: currentUserId,
+            date: todayString(),
+            ...computeLogEntry(item.food, Number(item.amount)),
+          })
+        )
+      );
 
-      let multiplier;
-      let servingLabel;
-      let portionVal;
-
-      if (selectedFood.measurementType === 'grams') {
-        const ratio = inputVal / 100;
-        multiplier = ratio;
-        servingLabel = `${inputVal}g`;
-        portionVal = 1;
-      } else {
-        multiplier = inputVal;
-        portionVal = multiplier;
-        servingLabel = selectedFood.measurementType === 'piece'
-          ? multiplier === 1 ? '1 piece' : `${multiplier} pieces`
-          : multiplier === 1 ? '1 serving' : `${multiplier} servings`;
-      }
-
-      await saveFoodLog({
-        userId: currentUserId,
-        date: todayString(),
-        foodId: selectedFood.id,
-        foodName: selectedFood.name,
-        portion: portionVal,
-        serving: servingLabel,
-        calories: toSafeNum(selectedFood.calories) * multiplier,
-        protein: toSafeNum(selectedFood.protein) * multiplier,
-        carbs: toSafeNum(selectedFood.carbs) * multiplier,
-        fats: toSafeNum(selectedFood.fats) * multiplier,
+      const succeededIds = [];
+      const failedIds = [];
+      results.forEach((result, index) => {
+        const foodId = entries[index].food.id;
+        if (result.status === 'fulfilled') succeededIds.push(foodId);
+        else failedIds.push(foodId);
       });
-      toast.success('Food logged!');
-      handleCloseModal();
+
+      setSelectedItems((prev) => {
+        const next = { ...prev };
+        succeededIds.forEach((id) => delete next[id]);
+        failedIds.forEach((id) => {
+          if (next[id]) next[id] = { ...next[id], error: 'Failed to log this item. Please retry.' };
+        });
+        return next;
+      });
+
+      if (failedIds.length === 0) {
+        setShowBatchModal(false);
+        toast.success(`${succeededIds.length} ${succeededIds.length === 1 ? 'food' : 'foods'} logged!`);
+      } else {
+        toast.error(
+          `Logged ${succeededIds.length} of ${entries.length}. Fix or retry the remaining items.`
+        );
+      }
       await fetchLogs();
     } catch {
-      toast.error('Failed to log food');
-      console.error('Failed to log food');
+      toast.error('Failed to log foods');
+      console.error('Failed to log foods');
     } finally {
       setSaving(false);
     }
@@ -471,10 +630,17 @@ export default function FoodLogPage() {
   );
 
   const macroColors = isDark
-    ? { protein: '#ef4444', carbs: '#e2e8f0', fats: '#f59e0b' }
-    : { protein: '#dc2626', carbs: '#1e293b', fats: '#d97706' };
+    ? { protein: '#ef4444', carbs: '#818cf8', fats: '#f59e0b' }
+    : { protein: '#dc2626', carbs: '#4f46e5', fats: '#d97706' };
 
   const macroCalTotal = totals.protein * 4 + totals.carbs * 4 + totals.fats * 9;
+  const hasTarget = resolvedTargets.targetCalories > 0;
+  const targetCalories = resolvedTargets.targetCalories;
+  const targetMacros = resolvedTargets.targetMacros;
+  const caloriesRemaining = targetCalories - totals.calories;
+  const isOverTarget = caloriesRemaining < 0;
+  const batchNewCalories = totals.calories + batchPreview.calories;
+  const batchRemaining = targetCalories - batchNewCalories;
 
   const shouldReduce = useReducedMotion();
   const fadeIn = (delay = 0) =>
@@ -487,7 +653,7 @@ export default function FoodLogPage() {
         };
 
   useEffect(() => {
-    const open = showAddModal || showCreateModal;
+    const open = showBatchModal || showCreateModal;
     if (open) {
       document.body.style.overflow = 'hidden';
     } else {
@@ -495,11 +661,8 @@ export default function FoodLogPage() {
     }
     const handleEscape = (event) => {
       if (event.key !== 'Escape' || saving) return;
-      if (showAddModal) {
-        setShowAddModal(false);
-        setSelectedFood(null);
-        setAmount('1');
-        setAmountError('');
+      if (showBatchModal) {
+        setShowBatchModal(false);
       }
       if (showCreateModal) {
         setShowCreateModal(false);
@@ -511,7 +674,7 @@ export default function FoodLogPage() {
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [showAddModal, showCreateModal, saving]);
+  }, [showBatchModal, showCreateModal, saving]);
 
   if (loading) {
     return (
@@ -522,7 +685,7 @@ export default function FoodLogPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className={`space-y-8 ${selectedCount > 0 ? 'pb-24' : ''}`}>
       <Motion.div {...fadeIn(0)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -559,7 +722,13 @@ export default function FoodLogPage() {
               <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
               <p className="text-text-muted text-xs">Calories</p>
               <p className="mt-1 text-2xl font-bold tabular-nums text-text-primary">{formatNumber(totals.calories)}</p>
-              <p className="text-xs text-text-muted tabular-nums">kcal</p>
+              {hasTarget ? (
+                <p className={`text-xs tabular-nums ${isOverTarget ? 'font-semibold text-danger' : 'text-text-muted'}`}>
+                  of {formatNumber(targetCalories)} kcal ({isOverTarget ? `${formatNumber(Math.abs(caloriesRemaining))} over` : `${formatNumber(caloriesRemaining)} left`})
+                </p>
+              ) : (
+                <p className="text-xs text-text-muted tabular-nums">kcal</p>
+              )}
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
@@ -567,7 +736,9 @@ export default function FoodLogPage() {
                 Protein
               </p>
               <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.protein).toFixed(1)}g</p>
-              <p className="text-xs text-text-muted tabular-nums">grams</p>
+              <p className="text-xs text-text-muted tabular-nums">
+                {hasTarget ? `/ ${formatNumber(targetMacros.protein)}g` : 'grams'}
+              </p>
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
@@ -575,7 +746,9 @@ export default function FoodLogPage() {
                 Carbs
               </p>
               <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.carbs).toFixed(1)}g</p>
-              <p className="text-xs text-text-muted tabular-nums">grams</p>
+              <p className="text-xs text-text-muted tabular-nums">
+                {hasTarget ? `/ ${formatNumber(targetMacros.carbs)}g` : 'grams'}
+              </p>
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
@@ -583,7 +756,9 @@ export default function FoodLogPage() {
                 Fats
               </p>
               <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.fats).toFixed(1)}g</p>
-              <p className="text-xs text-text-muted tabular-nums">grams</p>
+              <p className="text-xs text-text-muted tabular-nums">
+                {hasTarget ? `/ ${formatNumber(targetMacros.fats)}g` : 'grams'}
+              </p>
             </div>
           </div>
           <div className="mt-4">
@@ -756,11 +931,28 @@ export default function FoodLogPage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
-            {filteredFoods.map((food) => (
-              <div
-                key={food.id}
-                className="group rounded-xl bg-surface-muted/70 border border-border-subtle p-4 min-w-0 overflow-hidden transition-colors hover:border-border-default"
-              >
+            {filteredFoods.map((food) => {
+              const isSelected = Boolean(selectedItems[food.id]);
+              return (
+                <div
+                  key={food.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={`${isSelected ? 'Remove' : 'Select'} ${food.name}`}
+                  onClick={() => handleToggleSelect(food)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleToggleSelect(food);
+                    }
+                  }}
+                  className={`group cursor-pointer rounded-xl p-4 min-w-0 overflow-hidden transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    isSelected
+                      ? 'border border-red-500/60 bg-red-600/5'
+                      : 'bg-surface-muted/70 border border-border-subtle hover:border-border-default'
+                  }`}
+                >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex-1 min-w-0">
                     <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
@@ -769,7 +961,7 @@ export default function FoodLogPage() {
                         {resolveCategoryLabel(food.category)}
                       </span>
                       {food.isCustom ? (
-                        <span className="px-2 py-0.5 rounded text-xs border border-red-500/30 text-red-600 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded text-xs border border-red-500/30 text-red-600 dark:text-red-400 whitespace-nowrap">
                           Custom
                         </span>
                       ) : null}
@@ -794,19 +986,32 @@ export default function FoodLogPage() {
                   <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto sm:flex-nowrap sm:flex-shrink-0">
                     <button
                       type="button"
-                      aria-label={`Add ${food.name}`}
-                      onClick={() => handleAddClick(food)}
-                      className="p-2 rounded-lg bg-red-600/10 text-red-600 border border-red-500/30 transition-colors hover:bg-red-600 hover:text-white"
-                      title="Add food"
+                      aria-pressed={isSelected}
+                      aria-label={`${isSelected ? 'Remove' : 'Add'} ${food.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleSelect(food);
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      className={`p-2 rounded-lg transition-colors ${
+                        isSelected
+                          ? 'bg-red-600 text-white border border-red-600 hover:bg-red-500'
+                          : 'bg-red-600/10 text-red-600 border border-red-500/30 hover:bg-red-600 hover:text-white'
+                      }`}
+                      title={isSelected ? 'Remove from selection' : 'Add food'}
                     >
-                      <HiOutlinePlus size={18} />
+                      {isSelected ? <HiOutlineCheck size={18} /> : <HiOutlinePlus size={18} />}
                     </button>
                     {food.isCustom && (
                       <>
                         <button
                           type="button"
                           aria-label={`Edit ${food.name}`}
-                          onClick={() => handleEditFood(food)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEditFood(food);
+                          }}
+                          onKeyDown={(e) => e.stopPropagation()}
                           className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
                           title="Edit food"
                         >
@@ -815,7 +1020,11 @@ export default function FoodLogPage() {
                         <button
                           type="button"
                           aria-label={`Delete ${food.name}`}
-                          onClick={() => handleDeleteFoodClick(food)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteFoodClick(food);
+                          }}
+                          onKeyDown={(e) => e.stopPropagation()}
                           className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-red-500 hover:text-red-600"
                           title="Delete food"
                         >
@@ -825,8 +1034,9 @@ export default function FoodLogPage() {
                     )}
                   </div>
                 </div>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
 
           {filteredFoods.length === 0 ? (
@@ -850,152 +1060,184 @@ export default function FoodLogPage() {
         </div>
       </Motion.div>
 
-      {showAddModal && selectedFood && typeof document !== 'undefined' ? createPortal((
+      {selectedCount > 0 && typeof document !== 'undefined' ? createPortal((
+        <div className="fixed inset-x-0 bottom-0 z-[120] px-3 pb-3 sm:px-6 sm:pb-5 pointer-events-none">
+          <div className="pointer-events-auto mx-auto max-w-full w-full flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface/95 backdrop-blur-md px-4 py-3 shadow-2xl sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-text-primary tabular-nums">
+                {selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected
+              </p>
+              <p className="text-xs text-text-secondary tabular-nums">
+                {formatNumber(batchPreview.calories)} kcal · P {batchPreview.protein.toFixed(1)}g / C {batchPreview.carbs.toFixed(1)}g / F {batchPreview.fats.toFixed(1)}g
+              </p>
+            </div>
+            <div className="flex items-center justify-between gap-2 sm:justify-end">
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                disabled={saving}
+                className="rounded-lg px-3 py-2 text-xs font-semibold text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenBatchModal}
+                className="inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 sm:flex-none"
+              >
+                <UtensilsCrossed size={15} aria-hidden="true" />
+                Review &amp; Log
+              </button>
+            </div>
+          </div>
+        </div>
+        ),
+        document.body
+      ) : null}
+
+      {showBatchModal && typeof document !== 'undefined' ? createPortal((
         <div
           className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="add-food-title"
+          aria-labelledby="batch-food-title"
           onClick={() => {
-            if (!saving) handleCloseModal();
+            if (!saving) handleCloseBatchModal();
           }}
         >
           <div
-            className="bg-surface rounded-2xl p-6 max-w-md w-full mx-4 border border-border-subtle shadow-2xl my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto"
+            className="bg-surface rounded-2xl border border-border-subtle shadow-2xl my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-6">
-              <h2 id="add-food-title" className="text-xl font-bold text-text-primary">Add {selectedFood.name}</h2>
+            <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-muted/50 px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 id="batch-food-title" className="text-lg font-bold text-text-primary">Review &amp; Log Foods</h2>
+                <p className="text-xs text-text-muted tabular-nums">{selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected</p>
+              </div>
               <button
                 type="button"
-                aria-label="Close add food modal"
-                onClick={handleCloseModal}
+                aria-label="Close batch log modal"
+                onClick={handleCloseBatchModal}
                 disabled={saving}
-                className="p-2 rounded-lg hover:bg-surface-muted text-text-secondary hover:text-text-primary transition-colors"
+                className="shrink-0 p-2 rounded-lg hover:bg-surface-muted text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
               >
-                <HiOutlineX size={24} />
+                <HiOutlineX size={22} />
               </button>
             </div>
 
-            <form noValidate onSubmit={(e) => { e.preventDefault(); handleSaveFood(); }} className="space-y-4">
-              <div className="bg-surface-muted rounded-lg border border-border-subtle p-4">
-                <p className="text-sm text-text-secondary mb-2 tabular-nums">Per {selectedFood.serving || ''}</p>
-                <div className="grid grid-cols-2 gap-3 text-sm tabular-nums">
-                  <div>
-                    <p className="text-text-muted">Calories</p>
-                    <p className="font-semibold text-text-primary">{toSafeNum(selectedFood.calories)} kcal</p>
-                  </div>
-                  <div>
-                    <p className="text-text-muted">Protein</p>
-                    <p className="font-semibold text-text-primary">{toSafeNum(selectedFood.protein)}g</p>
-                  </div>
-                  <div>
-                    <p className="text-text-muted">Carbs</p>
-                    <p className="font-semibold text-text-primary">{toSafeNum(selectedFood.carbs)}g</p>
-                  </div>
-                  <div>
-                    <p className="text-text-muted">Fats</p>
-                    <p className="font-semibold text-text-primary">{toSafeNum(selectedFood.fats)}g</p>
-                  </div>
-                </div>
+            <form noValidate onSubmit={(e) => { e.preventDefault(); handleBatchSaveFoods(); }} className="flex flex-col min-h-0 flex-1">
+              <div className="overflow-y-auto p-5 sm:p-6 space-y-3 min-w-0">
+                {selectedEntries.map((item) => {
+                  const food = item.food;
+                  const amountNum = Number(item.amount);
+                  const isValidAmount = !validateAmountInput(item.amount);
+                  const itemPreview = isValidAmount
+                    ? computeLogEntry(food, amountNum)
+                    : { calories: 0, protein: 0, carbs: 0, fats: 0 };
+                  const displayedError = item.error || validateAmountInput(item.amount);
+                  return (
+                    <div
+                      key={food.id}
+                      className="min-w-0 rounded-xl border border-border-subtle bg-surface-muted/50 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-text-primary break-words [overflow-wrap:anywhere]">
+                            {food.name}
+                          </p>
+                          <p className="text-[11px] text-text-muted tabular-nums">
+                            Per {food.serving || getMeasurementLabel(food)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${food.name} from batch`}
+                          onClick={() => handleRemoveSelection(food.id)}
+                          disabled={saving}
+                          className="shrink-0 rounded-lg p-1.5 text-text-muted transition-colors hover:bg-surface hover:text-red-600 disabled:opacity-50"
+                          title="Remove from selection"
+                        >
+                          <HiOutlineX size={16} />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          className="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted"
+                          htmlFor={`batch-amount-${food.id}`}
+                        >
+                          Amount
+                        </label>
+                        <input
+                          id={`batch-amount-${food.id}`}
+                          type="text"
+                          inputMode="decimal"
+                          maxLength={8}
+                          value={item.amount}
+                          onChange={(e) => handleUpdateSelectionAmount(food.id, e.target.value)}
+                          disabled={saving}
+                          aria-invalid={Boolean(displayedError)}
+                          aria-describedby={displayedError ? `batch-amount-error-${food.id}` : undefined}
+                          className="w-24 px-3 py-1.5 rounded-lg bg-surface border border-border-default text-sm tabular-nums text-text-primary focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15 disabled:opacity-50"
+                        />
+                        <span className="text-xs font-medium text-text-muted">{getMeasurementLabel(food)}</span>
+                      </div>
+
+                      {displayedError ? (
+                        <p id={`batch-amount-error-${food.id}`} role="alert" className="text-xs text-danger">
+                          {displayedError}
+                        </p>
+                      ) : null}
+
+                      <p className="text-xs text-text-secondary tabular-nums">
+                        <span className="font-semibold text-text-primary">{formatNumber(itemPreview.calories)} kcal</span>
+                        {' · '}P {itemPreview.protein.toFixed(1)}g · C {itemPreview.carbs.toFixed(1)}g · F {itemPreview.fats.toFixed(1)}g
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="bg-surface-muted rounded-lg border border-border-subtle p-3">
-                <p className="text-xs text-text-muted mb-1">Measurement Type</p>
-                <p className="text-sm font-semibold text-accent capitalize flex items-center gap-1.5">
-                  {selectedFood.measurementType === 'grams' ? (
-                    <>
-                      <Scale size={16} aria-hidden="true" />
-                      Per Gram
-                    </>
-                  ) : selectedFood.measurementType === 'piece' ? (
-                    <>
-                      <Cookie size={16} aria-hidden="true" />
-                      Per Piece
-                    </>
-                  ) : (
-                    <>
-                      <Package size={16} aria-hidden="true" />
-                      Per Serving
-                    </>
-                  )}
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm text-text-secondary mb-2" htmlFor="add-amount">
-                  {selectedFood.measurementType === 'grams' ? 'How many grams?' :
-                   selectedFood.measurementType === 'piece' ? 'How many pieces?' :
-                   'How many servings?'}
-                </label>
-                <input
-                  id="add-amount"
-                  type="text"
-                  inputMode="decimal"
-                  maxLength={8}
-                  autoFocus
-                  value={amount}
-                  onChange={(e) => {
-                    const cleaned = sanitizeDecimal(e.target.value, 8);
-                    setAmount(cleaned);
-                    setAmountError('');
-                  }}
-                  aria-invalid={Boolean(amountError)}
-                  aria-describedby={amountError ? 'add-amount-error' : undefined}
-                  className="w-full px-4 py-3 rounded-lg bg-surface border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
-                  placeholder="1"
-                />
-                {amountError ? (
-                  <p id="add-amount-error" role="alert" className="mt-1.5 text-xs text-red-400">{amountError}</p>
-                ) : null}
-              </div>
-
-              {amount && Number(amount) > 0 ? (
-                <div className="bg-surface-muted rounded-lg border border-red-500/30 p-4 relative overflow-hidden">
+              <div className="border-t border-border-subtle bg-surface-muted/40 px-5 py-4 sm:px-6 space-y-3">
+                <div className="rounded-xl border border-red-500/30 bg-surface-muted p-3.5 relative overflow-hidden">
                   <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
-                  <p className="text-sm text-text-secondary mb-2 tabular-nums">
-                    Total for {amount}
-                    {selectedFood.measurementType === 'grams' ? 'g' :
-                     selectedFood.measurementType === 'piece' ? (Number(amount) === 1 ? ' piece' : ' pieces') :
-                     (Number(amount) === 1 ? ' serving' : ' servings')}
-                  </p>
-                  <div className="grid grid-cols-4 gap-2 text-sm tabular-nums">
-                    <div>
-                      <p className="text-text-muted">Cal</p>
-                      <p className="font-bold text-text-primary">{formatNumber(toSafeNum(selectedFood.calories) * (selectedFood.measurementType === 'grams' ? Number(amount) / 100 : Number(amount)))}</p>
-                    </div>
-                    <div>
-                      <p className="text-text-muted">P</p>
-                      <p className="font-bold text-text-primary">{(toSafeNum(selectedFood.protein) * (selectedFood.measurementType === 'grams' ? Number(amount) / 100 : Number(amount))).toFixed(1)}g</p>
-                    </div>
-                    <div>
-                      <p className="text-text-muted">C</p>
-                      <p className="font-bold text-text-primary">{(toSafeNum(selectedFood.carbs) * (selectedFood.measurementType === 'grams' ? Number(amount) / 100 : Number(amount))).toFixed(1)}g</p>
-                    </div>
-                    <div>
-                      <p className="text-text-muted">F</p>
-                      <p className="font-bold text-text-primary">{(toSafeNum(selectedFood.fats) * (selectedFood.measurementType === 'grams' ? Number(amount) / 100 : Number(amount))).toFixed(1)}g</p>
-                    </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Batch Total</p>
+                    <p className="text-sm font-bold tabular-nums text-text-primary">{formatNumber(batchPreview.calories)} kcal</p>
                   </div>
+                  <p className="mt-1 text-xs text-text-secondary tabular-nums">
+                    P {batchPreview.protein.toFixed(1)}g · C {batchPreview.carbs.toFixed(1)}g · F {batchPreview.fats.toFixed(1)}g
+                  </p>
+                  {hasTarget ? (
+                    <p className="mt-2 border-t border-border-subtle pt-2 text-xs text-text-secondary tabular-nums">
+                      New daily total: <span className="font-semibold text-text-primary">{formatNumber(batchNewCalories)} / {formatNumber(targetCalories)} kcal</span>
+                      {' · '}
+                      <span className={batchRemaining < 0 ? 'font-semibold text-danger' : 'font-semibold text-text-primary'}>
+                        {batchRemaining < 0
+                          ? `${formatNumber(Math.abs(batchRemaining))} over`
+                          : `${formatNumber(batchRemaining)} remaining`}
+                      </span>
+                    </p>
+                  ) : null}
                 </div>
-              ) : null}
 
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleCloseModal}
-                  disabled={saving}
-                  className="flex-1 py-3 rounded-lg border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-60 disabled:cursor-not-allowed text-text-secondary font-semibold transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || !amount || Number(amount) <= 0}
-                  className="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold transition-colors"
-                >
-                  {saving ? 'Adding…' : 'Add Food'}
-                </button>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCloseBatchModal}
+                    disabled={saving}
+                    className="flex-1 py-3 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-60 disabled:cursor-not-allowed text-text-secondary font-semibold transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || !selectedCount || batchHasInvalid}
+                    className="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold transition-colors"
+                  >
+                    {saving ? 'Logging…' : `Log ${selectedCount} ${selectedCount === 1 ? 'Food' : 'Foods'}`}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -1036,7 +1278,7 @@ export default function FoodLogPage() {
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="block text-sm text-text-secondary" htmlFor="food-name">Food Name *</label>
                   {createForm.name.length >= 64 ? (
-                    <span className={`tabular-nums text-[11px] ${createForm.name.length === FOOD_LIMITS.name.max ? 'text-red-400' : 'text-text-muted'}`}>
+                    <span className={`tabular-nums text-[11px] ${createForm.name.length === FOOD_LIMITS.name.max ? 'text-red-600 dark:text-red-400' : 'text-text-muted'}`}>
                       {createForm.name.length} / {FOOD_LIMITS.name.max}
                     </span>
                   ) : null}
@@ -1054,7 +1296,7 @@ export default function FoodLogPage() {
                   placeholder="e.g., Grilled Salmon"
                 />
                 {createErrors.name ? (
-                  <p id="food-name-error" role="alert" className="mt-1.5 text-xs text-red-400">{createErrors.name}</p>
+                  <p id="food-name-error" role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">{createErrors.name}</p>
                 ) : null}
               </div>
 
@@ -1120,10 +1362,10 @@ export default function FoodLogPage() {
                     />
                   </div>
                   {createErrors.servingSize ? (
-                    <p id="food-serving-size-error" role="alert" className="mt-1.5 text-xs text-red-400">{createErrors.servingSize}</p>
+                    <p id="food-serving-size-error" role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">{createErrors.servingSize}</p>
                   ) : null}
                   {createErrors.servingUnit ? (
-                    <p id="food-serving-unit-error" role="alert" className="mt-1.5 text-xs text-red-400">{createErrors.servingUnit}</p>
+                    <p id="food-serving-unit-error" role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">{createErrors.servingUnit}</p>
                   ) : null}
                   <p className="text-xs text-text-muted mt-1">e.g., 100g, 1 cup, 30ml</p>
                 </div>
@@ -1156,7 +1398,7 @@ export default function FoodLogPage() {
                       placeholder="0"
                     />
                     {createErrors.calories ? (
-                      <p id="food-calories-error" role="alert" className="mt-1 text-xs text-red-400">{createErrors.calories}</p>
+                      <p id="food-calories-error" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{createErrors.calories}</p>
                     ) : null}
                   </div>
                   <div>
@@ -1177,7 +1419,7 @@ export default function FoodLogPage() {
                       placeholder="0"
                     />
                     {createErrors.protein ? (
-                      <p id="food-protein-error" role="alert" className="mt-1 text-xs text-red-400">{createErrors.protein}</p>
+                      <p id="food-protein-error" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{createErrors.protein}</p>
                     ) : null}
                   </div>
                   <div>
@@ -1198,7 +1440,7 @@ export default function FoodLogPage() {
                       placeholder="0"
                     />
                     {createErrors.carbs ? (
-                      <p id="food-carbs-error" role="alert" className="mt-1 text-xs text-red-400">{createErrors.carbs}</p>
+                      <p id="food-carbs-error" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{createErrors.carbs}</p>
                     ) : null}
                   </div>
                   <div>
@@ -1219,7 +1461,7 @@ export default function FoodLogPage() {
                       placeholder="0"
                     />
                     {createErrors.fats ? (
-                      <p id="food-fats-error" role="alert" className="mt-1 text-xs text-red-400">{createErrors.fats}</p>
+                      <p id="food-fats-error" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{createErrors.fats}</p>
                     ) : null}
                   </div>
                 </div>
