@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createMembership,
   createNotification,
@@ -12,10 +13,38 @@ import {
   voidMembership,
 } from '../services/firestoreService';
 import toast from 'react-hot-toast';
-import { HiOutlinePencil, HiOutlineSearch, HiOutlineTrash, HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi';
-import { FaSort, FaSortDown, FaSortUp } from 'react-icons/fa';
+import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Ban,
+  Bell,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  CreditCard,
+  Eye,
+  EyeOff,
+  History,
+  LayoutGrid,
+  List,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { validateEmail, validateAlphabeticName } from '../utils/validators';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/useTheme';
 import {
   hasOverlappingMembership,
   isMembershipActiveOn,
@@ -28,6 +57,13 @@ import {
 
 const MEMBERSHIP_TYPES = ['Monthly', 'Yearly'];
 const PAYMENT_METHODS = ['Cash', 'GCash', 'Card', 'Bank Transfer'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const CTRL_CHAR_CODES = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127,
+];
+const CTRL_CHARS_RE = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString(16).padStart(2, '0')}`).join('')}]`, 'g');
+const stripControlChars = (value) => value.replace(CTRL_CHARS_RE, '').replace(/[\r\n]/g, '');
 
 const initialForm = {
   clientId: '',
@@ -39,53 +75,209 @@ const initialForm = {
   paymentMethod: 'Cash',
 };
 
+const initialFormErrors = {
+  clientId: '',
+  startDate: '',
+  expirationDate: '',
+  overlap: '',
+};
+
 const initialDeleteModal = {
   open: false,
   step: 1,
   record: null,
 };
 
+const normalizeEmail = (value) => (value || '').trim().toLowerCase();
+
+const parseLocalDate = (dateStr) => {
+  if (typeof dateStr !== 'string' || !DATE_RE.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  return date;
+};
+
+const formatYMD = (date) => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const formatDisplayDate = (dateStr) => {
+  const d = parseLocalDate(dateStr);
+  if (!d) return '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const getLocalDaysDiff = (dateStr) => {
+  const expiry = parseLocalDate(dateStr);
+  if (!expiry) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((expiry.getTime() - today.getTime()) / 86400000);
+};
+
+const formatDaysLeft = (daysLeft, fallbackDate) => {
+  if (daysLeft == null) return `on ${fallbackDate}`;
+  if (daysLeft === 0) return 'today';
+  if (daysLeft > 0) return `in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (${fallbackDate})`;
+  return `on ${fallbackDate}`;
+};
+
+const getBillingProgress = (record) => {
+  const start = parseLocalDate(record?.startDate);
+  const end = parseLocalDate(record?.expirationDate);
+  if (!start || !end || end < start) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const total = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+  const rawElapsed = Math.round((today.getTime() - start.getTime()) / 86400000) + 1;
+  const elapsed = Math.min(total, Math.max(0, rawElapsed));
+  const pct = Math.min(100, Math.max(0, Math.round((elapsed / total) * 100)));
+  return { elapsed, total, pct };
+};
+
+const addPlanDuration = (startDateStr, type) => {
+  const start = parseLocalDate(startDateStr);
+  if (!start) return '';
+  const y = start.getFullYear();
+  const m = start.getMonth();
+  const d = start.getDate();
+
+  if (type === 'Yearly') {
+    const targetYear = y + 1;
+    const maxDay = new Date(targetYear, m + 1, 0).getDate();
+    return formatYMD(new Date(targetYear, m, Math.min(d, maxDay)));
+  }
+
+  const targetMonth = m + 1;
+  const targetYear = y + Math.floor(targetMonth / 12);
+  const normalizedMonth = targetMonth % 12;
+  const maxDay = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+  return formatYMD(new Date(targetYear, normalizedMonth, Math.min(d, maxDay)));
+};
+
+const getRecordStatus = (record) => {
+  if (isMembershipVoided(record)) return 'voided';
+  if (isMembershipExpiringSoon(record)) return 'expiring';
+  if (isMembershipActiveOn(record)) return 'active';
+  if (isMembershipExpired(record)) return 'expired';
+  return 'scheduled';
+};
+
+const getTimingLabel = (record, status) => {
+  if (status === 'voided') return 'Voided';
+  if (status === 'scheduled') {
+    const startDiff = getLocalDaysDiff(record?.startDate);
+    if (startDiff == null) return 'Scheduled';
+    if (startDiff === 0) return 'Starts today';
+    if (startDiff > 0) return `Starts in ${startDiff}d`;
+    return 'Scheduled';
+  }
+  const diff = getLocalDaysDiff(record?.expirationDate);
+  if (diff == null) return '—';
+  if (diff === 0) return 'Today';
+  if (diff > 0) return `${diff}d left`;
+  return `${Math.abs(diff)}d ago`;
+};
+
+const formatOwnerDisplayName = (name) => {
+  if (!name) return 'Member';
+  if (name.includes('@')) return name;
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const getInitials = (name) => {
+  const cleaned = (name || '').trim();
+  if (!cleaned) return 'MB';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0].charAt(0) + words[words.length - 1].charAt(0)).toUpperCase();
+};
+
+const copyEmail = async (email) => {
+  try {
+    await navigator.clipboard.writeText(email);
+    toast.success('Email copied');
+  } catch {
+    toast.error('Could not copy email');
+  }
+};
+
+function useModalBehavior(isOpen, onClose, disabled = false) {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (disabled) return;
+        e.preventDefault();
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, onClose, disabled]);
+}
+
 export default function MembershipPage() {
   const { user } = useAuth();
+  const { theme } = useTheme();
+  const shouldReduce = useReducedMotion();
+  const isDark = theme === 'dark';
+
   const [records, setRecords] = useState([]);
   const [clients, setClients] = useState([]);
   const [showVoided, setShowVoided] = useState(false);
   const [historyRecord, setHistoryRecord] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sendingAlert, setSendingAlert] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [restoringId, setRestoringId] = useState(null);
+
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [paymentFilter, setPaymentFilter] = useState('all');
+  const [viewMode, setViewMode] = useState('table');
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+
   const [editingId, setEditingId] = useState(null);
   const [sortConfig, setSortConfig] = useState({ key: 'memberName', direction: 'asc' });
   const [deleteModal, setDeleteModal] = useState(initialDeleteModal);
   const [showFormModal, setShowFormModal] = useState(false);
-const [renewalModal, setRenewalModal] = useState({ open: false, record: null, period: null });
+  const [renewalModal, setRenewalModal] = useState({ open: false, record: null, period: null });
   const [form, setForm] = useState(initialForm);
+  const [formErrors, setFormErrors] = useState(initialFormErrors);
 
-  const normalizeEmail = (value) => value.trim().toLowerCase();
+  const mountedRef = useRef(true);
+  const clientSelectRef = useRef(null);
+  const startDateRef = useRef(null);
+  const expirationDateRef = useRef(null);
 
-  const getDaysUntilExpiration = (dateString) => {
-    if (!dateString) return null;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-    const expiry = new Date(dateString);
-    if (Number.isNaN(expiry.getTime())) return null;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    expiry.setHours(0, 0, 0, 0);
-
-    return Math.ceil((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  };
-
-  const formatDaysLeft = (daysLeft, fallbackDate) => {
-    if (daysLeft == null) return `on ${fallbackDate}`;
-    if (daysLeft === 0) return 'today';
-    if (daysLeft > 0) return `in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (${fallbackDate})`;
-    return `on ${fallbackDate}`;
-  };
-
-  const ensureExpirationNotifications = async (rows) => {
+  const ensureExpirationNotifications = useCallback(async (rows) => {
     if (!rows.length) return;
 
     const tasks = [];
@@ -93,7 +285,7 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
     rows.forEach((record) => {
       if (isMembershipVoided(record)) return;
       if (!isMembershipExpiringSoon(record)) return;
-      const daysLeft = getDaysUntilExpiration(record.expirationDate);
+      const daysLeft = getLocalDaysDiff(record.expirationDate);
 
       const memberName = record.memberName || 'Member';
       const dayText = daysLeft === 0 ? 'today' : `in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
@@ -138,44 +330,76 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
 
     if (!tasks.length) return;
     await Promise.allSettled(tasks);
-  };
+  }, [user?.uid]);
 
-  const fetchRecords = async () => {
-    setLoading(true);
+  const fetchRecords = useCallback(async ({ silent = false } = {}) => {
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const data = await getMemberships();
+      if (!mountedRef.current) return;
       setRecords(data);
       await ensureExpirationNotifications(data);
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to load membership records');
+    } catch {
+      console.error('Failed to load memberships');
+      if (mountedRef.current) toast.error('Failed to load membership records');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  };
+  }, [ensureExpirationNotifications]);
 
   useEffect(() => {
+    if (!user?.uid) {
+      setLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+
     const load = async () => {
+      setLoading(true);
       try {
         const [membershipRows, clientRows] = await Promise.all([
           getMemberships(),
           getClients(user.uid),
         ]);
+        if (cancelled || !mountedRef.current) return;
         setRecords(membershipRows);
         setClients(clientRows);
         await ensureExpirationNotifications(membershipRows);
-      } catch (err) {
-        console.error(err);
-        toast.error('Failed to load membership records');
+      } catch {
+        console.error('Failed to load memberships');
+        if (!cancelled && mountedRef.current) {
+          toast.error('Failed to load membership records');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled && mountedRef.current) {
+          setLoading(false);
+        }
       }
     };
+
     load();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, ensureExpirationNotifications]);
+
+  const activeHistoryRecord = useMemo(() => {
+    if (!historyRecord) return null;
+    return records.find((r) => r.id === historyRecord.id) || historyRecord;
+  }, [historyRecord, records]);
 
   const handleChange = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    if (key === 'startDate' || key === 'expirationDate') {
+      setFormErrors((prev) => ({ ...prev, [key]: '', overlap: '' }));
+    }
   };
 
   const handleClientChange = (clientId) => {
@@ -186,12 +410,14 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       memberName: client?.name || '',
       memberEmail: client?.email || '',
     }));
+    setFormErrors((prev) => ({ ...prev, clientId: '', overlap: '' }));
   };
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setForm(initialForm);
+    setFormErrors(initialFormErrors);
     setEditingId(null);
-  };
+  }, []);
 
   const handleEdit = (record) => {
     setEditingId(record.id);
@@ -204,6 +430,7 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       expirationDate: record.expirationDate || '',
       paymentMethod: record.paymentMethod || 'Cash',
     });
+    setFormErrors(initialFormErrors);
     setShowFormModal(true);
   };
 
@@ -212,20 +439,20 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
     setShowFormModal(true);
   };
 
-  const closeFormModal = () => {
+  const closeFormModal = useCallback(() => {
     if (saving) return;
     setShowFormModal(false);
     resetForm();
-  };
+  }, [saving, resetForm]);
 
   const handleDeleteClick = (record) => {
     setDeleteModal({ open: true, step: 1, record });
   };
 
-  const handleCloseDeleteModal = () => {
+  const handleCloseDeleteModal = useCallback(() => {
     if (deleting) return;
     setDeleteModal(initialDeleteModal);
-  };
+  }, [deleting]);
 
   const handleDeleteStepForward = () => {
     setDeleteModal((prev) => ({ ...prev, step: 2 }));
@@ -235,9 +462,24 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
     setDeleteModal((prev) => ({ ...prev, step: 1 }));
   };
 
+  const closeRenewalModal = useCallback(() => {
+    if (saving) return;
+    setRenewalModal({ open: false, record: null, period: null });
+  }, [saving]);
+
+  const closeHistoryDrawer = useCallback(() => {
+    setHistoryRecord(null);
+  }, []);
+
+  const hasSubModalOpen = showFormModal || deleteModal.open || renewalModal.open;
+  useModalBehavior(Boolean(activeHistoryRecord) && !hasSubModalOpen, closeHistoryDrawer, false);
+  useModalBehavior(showFormModal, closeFormModal, saving);
+  useModalBehavior(deleteModal.open, handleCloseDeleteModal, deleting);
+  useModalBehavior(renewalModal.open && Boolean(renewalModal.period), closeRenewalModal, saving);
+
   const handleDeleteConfirm = async () => {
     const recordId = deleteModal.record?.id;
-    if (!recordId) return;
+    if (!recordId || deleting) return;
 
     setDeleting(true);
     try {
@@ -245,23 +487,27 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       if (editingId === recordId) resetForm();
       toast.success('Membership record archived');
       setDeleteModal(initialDeleteModal);
-      await fetchRecords();
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to delete membership record');
+      await fetchRecords({ silent: true });
+    } catch {
+      console.error('Failed to void membership');
+      toast.error('Failed to void membership record');
     } finally {
       setDeleting(false);
     }
   };
 
   const handleRestore = async (record) => {
+    if (restoringId) return;
+    setRestoringId(record.id);
     try {
       await restoreMembership(record.id);
       toast.success('Membership restored');
-      await fetchRecords();
-    } catch (err) {
-      console.error(err);
+      await fetchRecords({ silent: true });
+    } catch {
+      console.error('Failed to restore membership');
       toast.error('Failed to restore membership');
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -276,26 +522,31 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
 
   const confirmRenew = async () => {
     const record = renewalModal.record;
-    if (!record) return;
+    if (!record || saving) return;
     setSaving(true);
     try {
       await renewMembership(record.id);
       toast.success('Membership renewed as a new record');
       setRenewalModal({ open: false, record: null, period: null });
-      await fetchRecords();
+      await fetchRecords({ silent: true });
     } catch (err) {
-      console.error(err);
-      toast.error(err.code === 'membership-overlap' ? err.message : 'Failed to renew membership');
+      console.error('Failed to renew membership');
+      toast.error(
+        err?.code === 'membership-overlap'
+          ? 'This renewal overlaps an existing membership record.'
+          : 'Failed to renew membership'
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const getMembershipHistory = (record) => {
+  const getMembershipHistory = useCallback((record) => {
+    if (!record) return [];
     if (record.clientId) {
       return records
         .filter((entry) => entry.clientId === record.clientId)
-        .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+        .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
     }
 
     return records
@@ -305,8 +556,8 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
           entry.memberName === record.memberName &&
           entry.memberEmail === record.memberEmail
       )
-      .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
-  };
+      .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+  }, [records]);
 
   const handleSort = (key) => {
     setSortConfig((prev) => {
@@ -315,16 +566,49 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       }
       return { key, direction: 'asc' };
     });
+    setCurrentPage(1);
   };
 
   const renderSortIcon = (key) => {
-    if (sortConfig.key !== key) return <FaSort className="text-[11px] text-text-muted" />;
+    if (sortConfig.key !== key) return <ArrowUpDown size={13} className="text-text-muted" aria-hidden="true" />;
     return sortConfig.direction === 'asc' ? (
-      <FaSortUp className="text-[11px] text-red-700" />
+      <ArrowUp size={13} className="text-accent" aria-hidden="true" />
     ) : (
-      <FaSortDown className="text-[11px] text-red-700" />
+      <ArrowDown size={13} className="text-accent" aria-hidden="true" />
     );
   };
+
+  const liveOverlapWarning = useMemo(() => {
+    if (!form.clientId || !form.startDate || !form.expirationDate) return false;
+    const dateValidation = validateMembershipDates(form.startDate, form.expirationDate);
+    if (!dateValidation.valid) return false;
+    return hasOverlappingMembership(
+      records,
+      {
+        clientId: form.clientId,
+        startDate: form.startDate,
+        expirationDate: form.expirationDate,
+      },
+      editingId
+    );
+  }, [form.clientId, form.startDate, form.expirationDate, records, editingId]);
+
+  const statusCounts = useMemo(() => {
+    const counts = {
+      all: 0,
+      active: 0,
+      expiring: 0,
+      expired: 0,
+      scheduled: 0,
+      voided: 0,
+    };
+    records.forEach((record) => {
+      const status = getRecordStatus(record);
+      counts[status] += 1;
+      if (status !== 'voided') counts.all += 1;
+    });
+    return counts;
+  }, [records]);
 
   const sortedRecords = useMemo(() => {
     const rows = [...records];
@@ -335,8 +619,10 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       let bValue;
 
       if (key === 'startDate' || key === 'expirationDate') {
-        aValue = a[key] ? new Date(a[key]).getTime() : 0;
-        bValue = b[key] ? new Date(b[key]).getTime() : 0;
+        const aDate = parseLocalDate(a[key]);
+        const bDate = parseLocalDate(b[key]);
+        aValue = aDate ? aDate.getTime() : 0;
+        bValue = bDate ? bDate.getTime() : 0;
       } else {
         aValue = (a[key] || '').toString().toLowerCase();
         bValue = (b[key] || '').toString().toLowerCase();
@@ -350,36 +636,52 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
     return rows;
   }, [records, sortConfig]);
 
-  const filteredRecords = useMemo(() => {
+  const visibleRecords = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return sortedRecords;
-
     return sortedRecords.filter((record) => {
-      const name = (record.memberName || '').toLowerCase();
-      const memberEmail = (record.memberEmail || '').toLowerCase();
-      const membershipType = (record.membershipType || '').toLowerCase();
-      const startDate = (record.startDate || '').toLowerCase();
-      const expirationDate = (record.expirationDate || '').toLowerCase();
-      const paymentMethod = (record.paymentMethod || '').toLowerCase();
+      const status = getRecordStatus(record);
+      if (!showVoided && status === 'voided') return false;
+      if (statusFilter !== 'all' && status !== statusFilter) return false;
+      if (typeFilter !== 'all' && record.membershipType !== typeFilter) return false;
+      if (paymentFilter !== 'all' && record.paymentMethod !== paymentFilter) return false;
 
+      if (!term) return true;
       return (
-        name.includes(term) ||
-        memberEmail.includes(term) ||
-        membershipType.includes(term) ||
-        startDate.includes(term) ||
-        expirationDate.includes(term) ||
-        paymentMethod.includes(term)
+        (record.memberName || '').toLowerCase().includes(term) ||
+        (record.memberEmail || '').toLowerCase().includes(term) ||
+        (record.membershipType || '').toLowerCase().includes(term) ||
+        (record.startDate || '').toLowerCase().includes(term) ||
+        (record.expirationDate || '').toLowerCase().includes(term) ||
+        (record.paymentMethod || '').toLowerCase().includes(term)
       );
     });
-  }, [searchTerm, sortedRecords]);
+  }, [sortedRecords, showVoided, statusFilter, typeFilter, paymentFilter, searchTerm]);
 
-  const visibleRecords = useMemo(
-    () => filteredRecords.filter((record) => showVoided || !isMembershipVoided(record)),
-    [filteredRecords, showVoided]
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  const paginatedRecords = useMemo(
+    () => visibleRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [visibleRecords, currentPage, pageSize]
   );
+
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() || statusFilter !== 'all' || typeFilter !== 'all' || paymentFilter !== 'all'
+  );
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setTypeFilter('all');
+    setPaymentFilter('all');
+    setCurrentPage(1);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
 
     const client = clients.find((entry) => entry.id === form.clientId);
     const normalizedMemberEmail = normalizeEmail(client?.email || form.memberEmail);
@@ -394,24 +696,56 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
       paymentMethod: form.paymentMethod,
     };
 
-    if (!editingId && !payload.clientId) return toast.error('Select an active client');
-    if (!payload.memberName) return toast.error('Member name is required');
-    if (!validateAlphabeticName(payload.memberName))
-      return toast.error('Member name can only contain letters, spaces, hyphens, and apostrophes');
-    if (payload.memberEmail && !validateEmail(payload.memberEmail)) return toast.error('Enter a valid email address');
+    const nextErrors = { ...initialFormErrors };
 
-    if (!payload.membershipType) return toast.error('Membership type is required');
-    const dateValidation = validateMembershipDates(payload.startDate, payload.expirationDate);
-    if (!dateValidation.valid) return toast.error(dateValidation.error);
-    if (!payload.paymentMethod) return toast.error('Payment method is required');
+    if (!editingId && !payload.clientId) {
+      nextErrors.clientId = 'Select an active client.';
+    }
+    if (!payload.memberName) {
+      nextErrors.clientId = nextErrors.clientId || 'Member name is required.';
+    } else if (!validateAlphabeticName(payload.memberName)) {
+      nextErrors.clientId = nextErrors.clientId || 'Member name can only contain letters, spaces, hyphens, and apostrophes.';
+    } else if (payload.memberEmail && !validateEmail(payload.memberEmail)) {
+      nextErrors.clientId = nextErrors.clientId || 'Member email is invalid.';
+    }
+
+    const startParsed = parseLocalDate(payload.startDate);
+    const expParsed = parseLocalDate(payload.expirationDate);
+    if (!startParsed) {
+      nextErrors.startDate = 'Enter a valid starting date.';
+    }
+    if (!expParsed) {
+      nextErrors.expirationDate = 'Enter a valid expiration date.';
+    } else if (startParsed && expParsed < startParsed) {
+      nextErrors.expirationDate = 'Expiration date cannot be earlier than the starting date.';
+    } else {
+      const dateValidation = validateMembershipDates(payload.startDate, payload.expirationDate);
+      if (!dateValidation.valid && !nextErrors.startDate && !nextErrors.expirationDate) {
+        nextErrors.expirationDate = dateValidation.error;
+      }
+    }
 
     if (
+      !nextErrors.startDate &&
+      !nextErrors.expirationDate &&
       payload.clientId &&
       hasOverlappingMembership(records, payload, editingId)
     ) {
-      return toast.error('This client already has an overlapping membership.');
+      nextErrors.overlap = 'This client already has an overlapping membership record.';
     }
 
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFormErrors(nextErrors);
+      if (nextErrors.clientId) clientSelectRef.current?.focus();
+      else if (nextErrors.startDate) startDateRef.current?.focus();
+      else if (nextErrors.expirationDate) expirationDateRef.current?.focus();
+      return;
+    }
+
+    if (!payload.membershipType) return toast.error('Membership type is required');
+    if (!payload.paymentMethod) return toast.error('Payment method is required');
+
+    setFormErrors(initialFormErrors);
     setSaving(true);
     try {
       if (editingId) {
@@ -421,11 +755,11 @@ const [renewalModal, setRenewalModal] = useState({ open: false, record: null, pe
         await createMembership(payload);
         toast.success('Membership record added');
       }
-resetForm();
-       await fetchRecords();
-       setShowFormModal(false);
-    } catch (err) {
-      console.error(err);
+      resetForm();
+      setShowFormModal(false);
+      await fetchRecords({ silent: true });
+    } catch {
+      console.error('Failed to save membership');
       toast.error('Failed to save membership record');
     } finally {
       setSaving(false);
@@ -433,25 +767,29 @@ resetForm();
   };
 
   const handleSendAlert = async () => {
-    if (!editingId) return;
+    if (!editingId || sendingAlert || saving) return;
 
     const memberName = form.memberName.trim();
     const memberEmail = normalizeEmail(form.memberEmail);
 
     if (!memberName) return toast.error('Member name is required');
-    if (!validateAlphabeticName(memberName))
+    if (!validateAlphabeticName(memberName)) {
       return toast.error('Member name can only contain letters, spaces, hyphens, and apostrophes');
+    }
     if (!memberEmail) return toast.error('Email is required to send alert');
     if (!validateEmail(memberEmail)) return toast.error('Enter a valid email address');
 
-    const accountExists = await doesAccountEmailExist(memberEmail);
-    if (!accountExists) return toast.error('Email is not registered to an account.');
-
-    const daysLeft = getDaysUntilExpiration(form.expirationDate);
-    const expiryText = formatDaysLeft(daysLeft, form.expirationDate || 'soon');
-
     setSendingAlert(true);
     try {
+      const accountExists = await doesAccountEmailExist(memberEmail);
+      if (!accountExists) {
+        toast.error('Email is not registered to an account.');
+        return;
+      }
+
+      const daysLeft = getLocalDaysDiff(form.expirationDate);
+      const expiryText = formatDaysLeft(daysLeft, form.expirationDate || 'soon');
+
       await createNotification({
         recipientEmail: memberEmail,
         recipientRole: 'member',
@@ -466,16 +804,64 @@ resetForm();
         },
       });
       toast.success('Alert sent to member');
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Failed to send membership alert');
       toast.error('Failed to send alert');
     } finally {
       setSendingAlert(false);
     }
   };
 
+  const statusBadge = (status) => {
+    const map = {
+      active: {
+        label: 'Active',
+        cls: isDark
+          ? 'bg-[rgba(16,185,129,0.16)] text-emerald-400 border border-emerald-500/25'
+          : 'bg-[rgba(16,185,129,0.14)] text-emerald-700 border border-emerald-500/20',
+      },
+      expiring: {
+        label: 'Expiring Soon',
+        cls: isDark
+          ? 'bg-[rgba(245,158,11,0.16)] text-amber-400 border border-amber-500/25'
+          : 'bg-[rgba(245,158,11,0.14)] text-amber-700 border border-amber-500/20',
+      },
+      expired: {
+        label: 'Expired',
+        cls: isDark
+          ? 'bg-[rgba(239,68,68,0.16)] text-red-400 border border-red-500/25'
+          : 'bg-[rgba(239,68,68,0.12)] text-red-700 border border-red-500/20',
+      },
+      scheduled: {
+        label: 'Scheduled',
+        cls: isDark
+          ? 'bg-[rgba(59,130,246,0.16)] text-blue-400 border border-blue-500/25'
+          : 'bg-[rgba(59,130,246,0.12)] text-blue-700 border border-blue-500/20',
+      },
+      voided: {
+        label: 'Voided',
+        cls: 'bg-surface-muted text-text-secondary border border-border-subtle',
+      },
+    };
+    const item = map[status] || map.scheduled;
+    return (
+      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${item.cls}`}>
+        {item.label}
+      </span>
+    );
+  };
+
   const inputClass =
-    'w-full px-4 py-3 rounded-lg bg-surface-subtle border border-border-default text-text-primary focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent';
+    'w-full px-4 py-2.5 rounded-xl bg-surface-subtle border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-red-500/25 focus:border-red-500';
+
+  const fadeIn = (delay = 0) =>
+    shouldReduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 12 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.32, delay },
+        };
 
   if (loading) {
     return (
@@ -485,231 +871,427 @@ resetForm();
     );
   }
 
+  const livePlansTotal = statusCounts.all;
+  const activePct = livePlansTotal > 0 ? Math.round((statusCounts.active / livePlansTotal) * 100) : 0;
+  const selectedClientMissing = Boolean(
+    editingId && form.clientId && !clients.some((c) => c.id === form.clientId)
+  );
+
   return (
     <div className="space-y-8">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Membership Management</h1>
-          <p className="text-text-secondary text-sm mt-1">Manage member subscription records.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white font-semibold transition-colors"
-          >
-            Add Membership
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowVoided((prev) => !prev)}
-            aria-label={showVoided ? 'Hide voided memberships' : 'View voided memberships'}
-            title={showVoided ? 'Hide voided memberships' : 'View voided memberships'}
-            className="group inline-flex h-10 w-10 shrink-0 items-center justify-center gap-0 overflow-hidden rounded-lg border border-border-default px-2 text-red-700 transition-[width,background-color] duration-200 hover:w-fit hover:justify-start hover:gap-2 hover:bg-red-50 focus-visible:w-fit focus-visible:justify-start focus-visible:gap-2 focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {showVoided ? <HiOutlineEyeOff aria-hidden="true" size={18} className="shrink-0" /> : <HiOutlineEye aria-hidden="true" size={18} className="shrink-0" />}
-            <span className="w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[width,opacity] duration-200 group-hover:w-auto group-hover:opacity-100 group-focus-visible:w-auto group-focus-visible:opacity-100">
-              {showVoided ? 'Hide Voided' : 'View Voided'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {showFormModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closeFormModal}>
-          <div className="card-base w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-surface p-6" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-text-primary">{editingId ? 'Edit Membership Record' : 'Add Membership Record'}</h2>
-              <button type="button" onClick={closeFormModal} className="btn-ghost">Close</button>
-            </div>
-            <form onSubmit={handleSubmit} className="space-y-4">
-
-        <div className="grid gap-4 md:grid-cols-2">
+      {/* Page Header */}
+      <Motion.div {...fadeIn(0)}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <label className="block text-sm text-text-secondary mb-1">Active Client</label>
-            <select
-              value={form.clientId}
-              onChange={(e) => handleClientChange(e.target.value)}
-              className={inputClass}
-              required={!editingId}
-            >
-              <option value="">Select an active client</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name} {client.email ? `(${client.email})` : ''}
-                </option>
-              ))}
-            </select>
-            {editingId && !form.clientId && (
-              <p className="mt-1 text-xs text-amber-700">
-                This legacy record has no clientId. Select a client only if you intend to link it.
-              </p>
-            )}
-          </div>
-
-          <div className="rounded-lg bg-surface-subtle px-4 py-3 text-sm text-text-secondary">
-            <p><span className="font-semibold">Member:</span> {form.memberName || 'Select a client'}</p>
-            <p><span className="font-semibold">Email:</span> {form.memberEmail || '—'}</p>
-            <p className="mt-1 text-xs text-text-muted">Saved as a historical snapshot on the membership record.</p>
-          </div>
-
-          <div>
-            <label className="block text-sm text-text-secondary mb-1">Membership Type</label>
-            <select
-              value={form.membershipType}
-              onChange={(e) => handleChange('membershipType', e.target.value)}
-              className={inputClass}
-            >
-              {MEMBERSHIP_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm text-text-secondary mb-1">Subscription Start Date</label>
-            <input
-              type="date"
-              value={form.startDate}
-              onChange={(e) => handleChange('startDate', e.target.value)}
-              className={`${inputClass} calendar-icon-white`}
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm text-text-secondary mb-1">Subscription Expiration Date</label>
-            <input
-              type="date"
-              value={form.expirationDate}
-              onChange={(e) => handleChange('expirationDate', e.target.value)}
-              className={`${inputClass} calendar-icon-white`}
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm text-text-secondary mb-1">Payment Method</label>
-            <select
-              value={form.paymentMethod}
-              onChange={(e) => handleChange('paymentMethod', e.target.value)}
-              className={inputClass}
-            >
-              {PAYMENT_METHODS.map((method) => (
-                <option key={method} value={method}>
-                  {method}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-3 pt-2">
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-5 py-2.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-white font-semibold transition-colors"
-          >
-            {saving ? 'Saving…' : editingId ? 'Update Record' : 'Save Record'}
-          </button>
-          {editingId && (
-            <>
-              <button
-                type="button"
-                onClick={resetForm}
-                className="px-5 py-2.5 rounded-lg bg-surface-subtle hover:bg-surface-muted text-text-secondary font-semibold transition-colors"
-              >
-                Cancel Edit
-              </button>
-              <button
-                type="button"
-                onClick={handleSendAlert}
-                disabled={sendingAlert || saving}
-                className="px-5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold transition-colors"
-              >
-                {sendingAlert ? 'Sending...' : 'Send Alert'}
-              </button>
-            </>
-          )}
-        </div>
-</form>
-          </div>
-        </div>
-      )}
-
-      {/* Search Bar */}
-      <div className="relative">
-        <HiOutlineSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary" size={20} />
-        <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Search membership records..."
-          className="w-full pl-12 pr-4 py-3 rounded-lg bg-white border border-border-subtle text-text-primary placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-        />
-      </div>
-
-        {visibleRecords.length === 0 ? (
-          <div className="bg-white rounded-2xl p-12 ring-1 ring-red-100 text-center">
-            <p className="text-text-muted mb-4">
-              {searchTerm ? 'No matching membership records found.' : 'No membership records yet.'}
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              ADMINISTRATION · SUBSCRIPTIONS
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-text-primary">Membership Management</h1>
+            <p className="text-text-secondary text-sm mt-1">
+              Track active plans, upcoming renewals, and member billing history.
             </p>
           </div>
-        ) : (
-          <div className="card-base transition-none p-6 bg-surface">
-{/* Mobile membership cards */}
-            <div className="space-y-3 md:hidden">
-              {visibleRecords.map((record) => {
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fetchRecords({ silent: true })}
+              disabled={isRefreshing}
+              aria-label="Refresh memberships"
+              title="Refresh memberships"
+              className="inline-flex items-center justify-center rounded-xl border border-border-default bg-surface p-2.5 text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-pressed={showVoided}
+              onClick={() => {
+                const next = !showVoided;
+                if (!next && statusFilter === 'voided') {
+                  setStatusFilter('all');
+                }
+                setShowVoided(next);
+                setCurrentPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
+                showVoided
+                  ? 'border-accent/50 bg-accent-subtle text-accent'
+                  : 'border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent'
+              }`}
+            >
+              {showVoided ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+              <span>{showVoided ? 'Hide Voided' : 'Show Voided'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 font-semibold text-white shadow-sm shadow-red-600/20 transition-colors hover:bg-red-500"
+            >
+              <Plus size={18} aria-hidden="true" />
+              Add Membership
+            </button>
+          </div>
+        </div>
+      </Motion.div>
+
+      {/* 4-Tile KPI Strip */}
+      <Motion.div {...fadeIn(0.04)}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="relative overflow-hidden rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <CreditCard size={14} aria-hidden="true" />
+              Total Records
+            </p>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{statusCounts.all}</p>
+            <p className="mt-0.5 text-xs text-text-muted tabular-nums">
+              {statusCounts.voided > 0 ? `${statusCounts.voided} voided` : 'No voided records'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter(statusFilter === 'active' ? 'all' : 'active');
+              setCurrentPage(1);
+            }}
+            className="text-left rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm transition-colors hover:border-border-default"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+              Active
+            </p>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{statusCounts.active}</p>
+            <p className="mt-0.5 text-xs text-text-muted tabular-nums">
+              {statusCounts.expiring > 0
+                ? `${activePct}% of live · +${statusCounts.expiring} expiring`
+                : `${activePct}% of live plans`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter(statusFilter === 'expiring' ? 'all' : 'expiring');
+              setCurrentPage(1);
+            }}
+            className="text-left rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm transition-colors hover:border-border-default"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+              Expiring Soon
+            </p>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{statusCounts.expiring}</p>
+            <p className="mt-0.5 text-xs text-text-muted tabular-nums">
+              {statusCounts.expiring > 0 ? 'Needs renewal' : 'All clear'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter(statusFilter === 'expired' ? 'all' : 'expired');
+              setCurrentPage(1);
+            }}
+            className="text-left rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm transition-colors hover:border-border-default"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-red-500" aria-hidden="true" />
+              Expired
+            </p>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{statusCounts.expired}</p>
+            <p className="mt-0.5 text-xs text-text-muted tabular-nums">
+              {statusCounts.expired > 0 ? 'Follow up' : 'None overdue'}
+            </p>
+          </button>
+        </div>
+      </Motion.div>
+
+      {/* Toolbar Card */}
+      <Motion.div {...fadeIn(0.08)}>
+        <div className="rounded-2xl bg-surface border border-border-subtle p-4 shadow-sm space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="relative flex-1">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary" size={18} aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search membership records"
+                maxLength={80}
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
+                  setCurrentPage(1);
+                }}
+                placeholder="Search by member, email, plan, date, or payment..."
+                className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setCurrentPage(1);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-text-muted hover:text-text-primary"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-muted p-1 border border-border-subtle overflow-visible">
+              {[
+                { id: 'all', label: 'All', count: statusCounts.all },
+                { id: 'active', label: 'Active', count: statusCounts.active },
+                { id: 'expiring', label: 'Expiring Soon', count: statusCounts.expiring },
+                { id: 'expired', label: 'Expired', count: statusCounts.expired },
+                { id: 'scheduled', label: 'Scheduled', count: statusCounts.scheduled },
+                { id: 'voided', label: 'Voided', count: statusCounts.voided },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={statusFilter === item.id}
+                  onClick={() => {
+                    if (item.id === 'voided') setShowVoided(true);
+                    setStatusFilter(item.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`shrink-0 whitespace-nowrap leading-normal rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                    statusFilter === item.id
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {item.label} ({item.count})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter by membership type"
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="rounded-xl border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary"
+              >
+                <option value="all" className="bg-surface text-text-primary">All Types</option>
+                {MEMBERSHIP_TYPES.map((t) => (
+                  <option key={t} value={t} className="bg-surface text-text-primary">{t}</option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by payment method"
+                value={paymentFilter}
+                onChange={(e) => {
+                  setPaymentFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="rounded-xl border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary"
+              >
+                <option value="all" className="bg-surface text-text-primary">All Payments</option>
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m} className="bg-surface text-text-primary">{m}</option>
+                ))}
+              </select>
+
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 rounded-xl border border-border-default px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  Reset filters
+                </button>
+              ) : null}
+            </div>
+
+            <div className="hidden md:inline-flex rounded-xl border border-border-subtle bg-surface-muted p-1">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'table'}
+                aria-label="Table view"
+                onClick={() => setViewMode('table')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewMode === 'table' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                <List size={14} aria-hidden="true" />
+                Table
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'cards'}
+                aria-label="Cards view"
+                onClick={() => setViewMode('cards')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewMode === 'cards' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                <LayoutGrid size={14} aria-hidden="true" />
+                Cards
+              </button>
+            </div>
+          </div>
+        </div>
+      </Motion.div>
+
+      {/* Roster Display */}
+      {visibleRecords.length === 0 ? (
+        <Motion.div {...fadeIn(0.12)}>
+          <div className="rounded-2xl bg-surface border border-border-subtle p-12 text-center shadow-sm">
+            <CreditCard size={32} className="mx-auto text-text-muted mb-2" aria-hidden="true" />
+            <p className="text-text-muted mb-4">
+              {hasActiveFilters ? 'No matching membership records found.' : 'No membership records yet.'}
+            </p>
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border-default px-4 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                Reset filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500"
+              >
+                <Plus size={16} aria-hidden="true" />
+                Add Membership
+              </button>
+            )}
+          </div>
+        </Motion.div>
+      ) : (
+        <Motion.div {...fadeIn(0.12)}>
+          <div className="rounded-2xl bg-surface border border-border-subtle p-6 shadow-sm">
+            {/* Cards View (Mobile or Desktop Cards mode) */}
+            <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
+              {paginatedRecords.map((record) => {
+                const status = getRecordStatus(record);
+                const timing = getTimingLabel(record, status);
+                const progress = (status === 'active' || status === 'expiring') ? getBillingProgress(record) : null;
                 return (
-                  <div key={record.id} className="card-base p-4 bg-surface">
+                  <div
+                    key={record.id}
+                    onClick={() => setHistoryRecord(record)}
+                    className="rounded-2xl bg-surface-muted/50 border border-border-subtle p-5 flex flex-col h-full hover:border-border-default transition-colors cursor-pointer"
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-text-primary">{record.memberName}</p>
-                        <p className="text-xs text-text-muted">{record.memberEmail || '—'}</p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent font-bold tabular-nums">
+                          {getInitials(record.memberName)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-text-primary truncate">{formatOwnerDisplayName(record.memberName)}</p>
+                          <p className="text-xs text-text-muted truncate">{record.memberEmail || '—'}</p>
+                        </div>
                       </div>
-                      {isMembershipVoided(record) ? (
-                        <span className="badge-base badge-danger">Voided</span>
-                      ) : isMembershipExpiringSoon(record) ? (
-                        <span className="badge-base badge-warning">Expiring Soon</span>
-                      ) : isMembershipActiveOn(record) ? (
-                        <span className="badge-base badge-success">Active</span>
-                      ) : isMembershipExpired(record) ? (
-                        <span className="badge-base badge-danger">Expired</span>
-                      ) : (
-                        <span className="badge-base badge-neutral">Scheduled</span>
-                      )}
+                      <div className="shrink-0">{statusBadge(status)}</div>
                     </div>
-                    <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+
+                    <dl className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl bg-surface border border-border-subtle p-3 text-xs tabular-nums">
                       <div>
-                        <dt className="text-text-muted">Type</dt>
-                        <dd className="text-text-primary">{record.membershipType}</dd>
+                        <dt className="text-[11px] text-text-muted">Plan</dt>
+                        <dd className="mt-0.5 font-semibold text-text-primary">{record.membershipType || '—'}</dd>
                       </div>
                       <div>
-                        <dt className="text-text-muted">Payment</dt>
-                        <dd className="text-text-primary">{record.paymentMethod}</dd>
+                        <dt className="text-[11px] text-text-muted">Payment</dt>
+                        <dd className="mt-0.5 font-semibold text-text-primary">{record.paymentMethod || '—'}</dd>
                       </div>
                       <div>
-                        <dt className="text-text-muted">Start</dt>
-                        <dd className="text-text-primary">{record.startDate || '—'}</dd>
+                        <dt className="text-[11px] text-text-muted">Start</dt>
+                        <dd className="mt-0.5 font-semibold text-text-primary">{formatDisplayDate(record.startDate)}</dd>
                       </div>
                       <div>
-                        <dt className="text-text-muted">Expires</dt>
-                        <dd className="text-text-primary">{record.expirationDate || '—'}</dd>
+                        <dt className="text-[11px] text-text-muted">Expires</dt>
+                        <dd className="mt-0.5 font-semibold text-text-primary">{formatDisplayDate(record.expirationDate)}</dd>
                       </div>
                     </dl>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button type="button" onClick={() => handleEdit(record)} className="btn-secondary text-xs py-1.5 px-3">Edit</button>
+
+                    {progress ? (
+                      <div className="mt-3 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-text-muted tabular-nums">
+                          <span>Day {progress.elapsed} of {progress.total}</span>
+                          <span>{timing}</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                          <div
+                            className={`h-full rounded-full ${status === 'expiring' ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                            style={{ width: `${progress.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-xs text-text-muted tabular-nums">{timing}</p>
+                    )}
+
+                    <div className="mt-auto pt-4 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        aria-label={`Edit ${record.memberName}`}
+                        title="Edit"
+                        onClick={() => handleEdit(record)}
+                        className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <Pencil size={15} aria-hidden="true" />
+                      </button>
                       {!isMembershipVoided(record) && (
-                        <button type="button" onClick={() => handleRenewClick(record)} disabled={saving} className="btn-secondary text-xs py-1.5 px-3">Renew</button>
+                        <button
+                          type="button"
+                          aria-label={`Renew ${record.memberName}`}
+                          title="Renew"
+                          onClick={() => handleRenewClick(record)}
+                          disabled={saving}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] text-emerald-600 text-xs font-semibold transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40"
+                        >
+                          <RefreshCw size={13} aria-hidden="true" />
+                          Renew
+                        </button>
                       )}
-                      <button type="button" onClick={() => setHistoryRecord(record)} className="btn-secondary text-xs py-1.5 px-3">History</button>
+                      <button
+                        type="button"
+                        aria-label={`History for ${record.memberName}`}
+                        title="History"
+                        onClick={() => setHistoryRecord(record)}
+                        className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <History size={15} aria-hidden="true" />
+                      </button>
                       {isMembershipVoided(record) ? (
-                        <button type="button" onClick={() => handleRestore(record)} className="btn-secondary text-xs py-1.5 px-3">Restore</button>
+                        <button
+                          type="button"
+                          aria-label={`Restore ${record.memberName}`}
+                          title="Restore"
+                          disabled={restoringId === record.id}
+                          onClick={() => handleRestore(record)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] text-emerald-600 text-xs font-semibold transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40"
+                        >
+                          <RotateCcw size={13} className={restoringId === record.id ? 'animate-spin' : ''} aria-hidden="true" />
+                          Restore
+                        </button>
                       ) : (
-                        <button type="button" onClick={() => handleDeleteClick(record)} className="btn-danger text-xs py-1.5 px-3">Void</button>
+                        <button
+                          type="button"
+                          aria-label={`Void ${record.memberName}`}
+                          title="Void"
+                          onClick={() => handleDeleteClick(record)}
+                          className="p-2 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
+                        >
+                          <Ban size={15} aria-hidden="true" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -717,202 +1299,717 @@ resetForm();
               })}
             </div>
 
-            <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="text-text-secondary border-b border-border-subtle">
-                <tr>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('memberName')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Member Name {renderSortIcon('memberName')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('memberEmail')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Email {renderSortIcon('memberEmail')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('membershipType')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Membership Type {renderSortIcon('membershipType')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('startDate')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Starting Date {renderSortIcon('startDate')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('expirationDate')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Expiration Date {renderSortIcon('expirationDate')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('paymentMethod')}
-                      className="inline-flex items-center gap-1.5 hover:text-red-800 transition-colors"
-                    >
-                      Payment Method {renderSortIcon('paymentMethod')}
-                    </button>
-                  </th>
-                  <th className="pb-3 px-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRecords.map((record) => {
-                  return (
-                  <tr key={record.id} className="border-b border-border-subtle/50">
-                    <td className="py-3 pr-4 font-medium">{record.memberName}</td>
-                    <td className="py-3 pr-4 text-text-secondary">{record.memberEmail || '—'}</td>
-                    <td className="py-3 px-4 text-center">
-                      {record.membershipType}
-                      <span className="block mt-1">
-                        {isMembershipVoided(record) ? (
-                          <span className="badge-base badge-danger">Voided</span>
-                        ) : isMembershipExpiringSoon(record) ? (
-                          <span className="badge-base badge-warning">Expiring Soon</span>
-                        ) : isMembershipActiveOn(record) ? (
-                          <span className="badge-base badge-success">Active</span>
-                        ) : isMembershipExpired(record) ? (
-                          <span className="badge-base badge-danger">Expired</span>
-                        ) : (
-                          <span className="badge-base badge-neutral">Scheduled</span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-center">{record.startDate || '—'}</td>
-                    <td className="py-3 px-4 text-center">{record.expirationDate}</td>
-                    <td className="py-3 px-4 text-center">{record.paymentMethod}</td>
-                    <td className="py-3 pr-4">
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleEdit(record)}
-                          className="p-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 transition-colors"
-                          title="Edit membership"
-                        >
-                          <HiOutlinePencil size={16} />
-                        </button>
-                        {!isMembershipVoided(record) && (
-                          <button
-                            onClick={() => handleRenewClick(record)}
-                            disabled={saving}
-                            className="px-3 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-700 transition-colors"
-                            title="Renew membership"
-                          >
-                            Renew
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setHistoryRecord(record)}
-                          className="px-3 py-2 rounded-lg bg-surface-subtle hover:bg-surface-muted text-text-primary transition-colors"
-                          title="View membership history"
-                        >
-                          History
-                        </button>
-                        {isMembershipVoided(record) ? (
-                          <button
-                            onClick={() => handleRestore(record)}
-                            className="px-3 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-700 transition-colors"
-                            title="Restore membership"
-                          >
-                            Restore
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handleDeleteClick(record)}
-                            className="p-2 rounded-lg bg-red-600/10 hover:bg-red-600/20 text-red-400 transition-colors"
-                            title="Void membership"
-                          >
-                            <HiOutlineTrash size={16} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+            {/* Desktop Table View */}
+            <div className={`${viewMode === 'table' ? 'hidden md:block' : 'hidden'} overflow-x-auto`}>
+              <table className="w-full text-sm text-left">
+                <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
+                  <tr>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-left" aria-sort={sortConfig.key === 'memberName' ? sortConfig.direction : undefined}>
+                      <button type="button" onClick={() => handleSort('memberName')} className="inline-flex items-center gap-1.5 hover:text-accent">
+                        Member {renderSortIcon('memberName')}
+                      </button>
+                    </th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'membershipType' ? sortConfig.direction : undefined}>
+                      <button type="button" onClick={() => handleSort('membershipType')} className="inline-flex items-center gap-1.5 hover:text-accent">
+                        Plan {renderSortIcon('membershipType')}
+                      </button>
+                    </th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Status</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'startDate' ? sortConfig.direction : undefined}>
+                      <button type="button" onClick={() => handleSort('startDate')} className="inline-flex items-center gap-1.5 hover:text-accent">
+                        Start {renderSortIcon('startDate')}
+                      </button>
+                    </th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'expirationDate' ? sortConfig.direction : undefined}>
+                      <button type="button" onClick={() => handleSort('expirationDate')} className="inline-flex items-center gap-1.5 hover:text-accent">
+                        Expires {renderSortIcon('expirationDate')}
+                      </button>
+                    </th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'paymentMethod' ? sortConfig.direction : undefined}>
+                      <button type="button" onClick={() => handleSort('paymentMethod')} className="inline-flex items-center gap-1.5 hover:text-accent">
+                        Payment {renderSortIcon('paymentMethod')}
+                      </button>
+                    </th>
+                    <th className="px-4 py-3.5 whitespace-nowrap text-right">Actions</th>
                   </tr>
-                );
-
-                })}
-
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {paginatedRecords.map((record) => {
+                    const status = getRecordStatus(record);
+                    const timing = getTimingLabel(record, status);
+                    return (
+                      <tr
+                        key={record.id}
+                        onClick={() => setHistoryRecord(record)}
+                        className="border-b border-border-subtle/50 hover:bg-surface-muted/50 cursor-pointer transition-colors"
+                      >
+                        <td className="px-4 py-3.5 whitespace-nowrap text-left">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent font-bold tabular-nums">
+                              {getInitials(record.memberName)}
+                            </span>
+                            <div className="min-w-0 max-w-[220px]" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => setHistoryRecord(record)}
+                                className="font-semibold text-text-primary hover:text-accent text-left truncate w-full block"
+                              >
+                                {formatOwnerDisplayName(record.memberName)}
+                              </button>
+                              <p className="text-xs text-text-muted truncate">{record.memberEmail || '—'}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                          <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+                            {record.membershipType || '—'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                          <div className="inline-flex flex-col items-center gap-0.5">
+                            {statusBadge(status)}
+                            <span className="text-[11px] text-text-muted tabular-nums">{timing}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                          {formatDisplayDate(record.startDate)}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                          {formatDisplayDate(record.expirationDate)}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                          <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+                            {record.paymentMethod || '—'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              aria-label={`Edit ${record.memberName}`}
+                              title="Edit membership"
+                              onClick={() => handleEdit(record)}
+                              className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                            >
+                              <Pencil size={15} aria-hidden="true" />
+                            </button>
+                            {!isMembershipVoided(record) && (
+                              <button
+                                type="button"
+                                aria-label={`Renew ${record.memberName}`}
+                                title="Renew membership"
+                                onClick={() => handleRenewClick(record)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] text-emerald-600 text-xs font-semibold transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40"
+                              >
+                                <RefreshCw size={13} aria-hidden="true" />
+                                Renew
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={`History for ${record.memberName}`}
+                              title="View membership history"
+                              onClick={() => setHistoryRecord(record)}
+                              className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                            >
+                              <History size={15} aria-hidden="true" />
+                            </button>
+                            {isMembershipVoided(record) ? (
+                              <button
+                                type="button"
+                                aria-label={`Restore ${record.memberName}`}
+                                title="Restore membership"
+                                disabled={restoringId === record.id}
+                                onClick={() => handleRestore(record)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] text-emerald-600 text-xs font-semibold transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40"
+                              >
+                                <RotateCcw size={13} className={restoringId === record.id ? 'animate-spin' : ''} aria-hidden="true" />
+                                Restore
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Void ${record.memberName}`}
+                                title="Void membership"
+                                onClick={() => handleDeleteClick(record)}
+                                className="p-2 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
+                              >
+                                <Ban size={15} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
-        )}
 
-
-      {historyRecord && (
-        <div className="card-base p-6 bg-surface">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-lg font-semibold">Membership History</h2>
-              <p className="text-sm text-text-secondary">
-                {historyRecord.memberName || 'Selected member'}
+            {/* Honest Pagination Footer */}
+            <div className="mt-4 flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-text-muted tabular-nums">
+                Showing {visibleRecords.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, visibleRecords.length)} of {visibleRecords.length} {visibleRecords.length === 1 ? 'record' : 'records'}
               </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setHistoryRecord(null)}
-              className="px-3 py-2 rounded-lg bg-surface-subtle hover:bg-surface-muted text-text-secondary"
-            >
-              Close
-            </button>
-          </div>
-          <div className="space-y-2">
-            {getMembershipHistory(historyRecord).map((entry) => (
-              <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
-                <span>
-                  {entry.startDate || 'Unknown start'} to {entry.expirationDate || 'Unknown expiration'}
-                </span>
-                <span className="text-text-secondary">
-                  {isMembershipVoided(entry) ? 'Voided' : entry.id === historyRecord.id ? 'Selected record' : 'Renewal history'}
-                  {entry.previousMembershipId ? ` · Previous: ${entry.previousMembershipId}` : ''}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Rows per page"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs font-medium text-text-primary"
+                >
+                  {[10, 25, 50].map((size) => (
+                    <option key={size} value={size} className="bg-surface text-text-primary">{size} / page</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft size={14} aria-hidden="true" />
+                  Prev
+                </button>
+                {totalPages > 1 ? (
+                  <div className="inline-flex items-center gap-1">
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                      <button
+                        key={page}
+                        type="button"
+                        aria-label={`Page ${page}`}
+                        aria-current={currentPage === page ? 'page' : undefined}
+                        onClick={() => setCurrentPage(page)}
+                        className={`h-7 min-w-7 rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                          currentPage === page
+                            ? 'bg-red-600 text-white'
+                            : 'border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent'
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Next
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
               </div>
-            ))}
+            </div>
           </div>
-        </div>
+        </Motion.div>
       )}
 
-      {deleteModal.open && (
+      {/* Portaled Slide-Over Membership History & Details Drawer */}
+      {typeof document !== 'undefined' ? createPortal(
+        <AnimatePresence>
+          {activeHistoryRecord ? (() => {
+            const status = getRecordStatus(activeHistoryRecord);
+            const timing = getTimingLabel(activeHistoryRecord, status);
+            const progress = (status === 'active' || status === 'expiring') ? getBillingProgress(activeHistoryRecord) : null;
+            const historyList = getMembershipHistory(activeHistoryRecord);
+
+            return (
+              <Motion.div
+                key="membership-history-backdrop"
+                initial={shouldReduce ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={shouldReduce ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="fixed inset-0 z-[300] flex justify-end bg-black/60 backdrop-blur-sm"
+                onClick={closeHistoryDrawer}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="drawer-member-name"
+              >
+                <Motion.aside
+                  initial={shouldReduce ? false : { x: '100%' }}
+                  animate={{ x: 0 }}
+                  exit={shouldReduce ? undefined : { x: '100%' }}
+                  transition={{ type: 'spring', stiffness: 340, damping: 34 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-border-subtle bg-surface shadow-2xl"
+                >
+                  <div className="flex items-start justify-between gap-3 border-b border-border-subtle p-6">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent-subtle text-base font-bold text-accent tabular-nums">
+                        {getInitials(activeHistoryRecord.memberName)}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 id="drawer-member-name" className="text-lg font-bold text-text-primary truncate">
+                          {formatOwnerDisplayName(activeHistoryRecord.memberName)}
+                        </h2>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {statusBadge(status)}
+                          <span className="text-xs text-text-muted tabular-nums">{timing}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close membership drawer"
+                      onClick={closeHistoryDrawer}
+                      className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary"
+                    >
+                      <X size={20} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-5 p-6">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-muted/60 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Email</p>
+                        <p className="text-sm text-text-primary truncate">{activeHistoryRecord.memberEmail || 'No email on file'}</p>
+                      </div>
+                      {activeHistoryRecord.memberEmail ? (
+                        <button
+                          type="button"
+                          onClick={() => copyEmail(activeHistoryRecord.memberEmail)}
+                          aria-label="Copy member email"
+                          title="Copy email"
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                        >
+                          <Copy size={13} aria-hidden="true" />
+                          Copy
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="rounded-2xl border border-border-subtle bg-surface-muted/50 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Current Subscription</p>
+                        <span className="inline-flex rounded-full bg-surface border border-border-subtle px-2.5 py-0.5 text-xs font-semibold text-text-primary">
+                          {activeHistoryRecord.membershipType || '—'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
+                        <div>
+                          <p className="text-text-muted">Period</p>
+                          <p className="mt-0.5 font-semibold text-text-primary">
+                            {formatDisplayDate(activeHistoryRecord.startDate)} → {formatDisplayDate(activeHistoryRecord.expirationDate)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-text-muted">Payment Method</p>
+                          <p className="mt-0.5 font-semibold text-text-primary">{activeHistoryRecord.paymentMethod || '—'}</p>
+                        </div>
+                      </div>
+
+                      {progress ? (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between text-[11px] text-text-muted tabular-nums">
+                            <span>Day {progress.elapsed} of {progress.total}</span>
+                            <span>{progress.pct}% elapsed</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+                            <div
+                              className={`h-full rounded-full ${status === 'expiring' ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                              style={{ width: `${progress.pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div>
+                      <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                        Renewal Timeline ({historyList.length})
+                      </p>
+                      <div className="relative space-y-3 pl-5 before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-px before:bg-border-subtle">
+                        {historyList.map((entry) => {
+                          const entryStatus = getRecordStatus(entry);
+                          const isSelected = entry.id === activeHistoryRecord.id;
+                          return (
+                            <div key={entry.id} className="relative">
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -left-5 top-3 h-3.5 w-3.5 rounded-full border-2 border-surface ${
+                                  isSelected
+                                    ? 'bg-red-600'
+                                    : entryStatus === 'voided'
+                                      ? 'bg-text-muted'
+                                      : 'bg-emerald-500'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setHistoryRecord(entry)}
+                                className={`w-full text-left rounded-xl border p-3 transition-colors ${
+                                  isSelected
+                                    ? 'border-red-500/50 bg-accent-subtle'
+                                    : 'border-border-subtle bg-surface-muted/40 hover:border-border-default'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-text-primary tabular-nums">
+                                    {formatDisplayDate(entry.startDate)} → {formatDisplayDate(entry.expirationDate)}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    {isSelected && (
+                                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                        Selected
+                                      </span>
+                                    )}
+                                    {entry.previousMembershipId && (
+                                      <span className="rounded-full bg-surface border border-border-subtle px-2 py-0.5 text-[10px] font-medium text-text-secondary">
+                                        Renewal
+                                      </span>
+                                    )}
+                                    {isMembershipVoided(entry) && (
+                                      <span className="rounded-full bg-surface-muted border border-border-subtle px-2 py-0.5 text-[10px] font-medium text-text-muted">
+                                        Voided
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <p className="mt-1 text-[11px] text-text-muted">
+                                  {entry.membershipType || '—'} · {entry.paymentMethod || '—'}
+                                </p>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sticky bottom-0 border-t border-border-subtle bg-surface p-4 space-y-2">
+                    {!isMembershipVoided(activeHistoryRecord) && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleRenewClick(activeHistoryRecord)}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-40"
+                      >
+                        <RefreshCw size={15} aria-hidden="true" />
+                        Renew Plan
+                      </button>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeHistoryRecord;
+                          closeHistoryDrawer();
+                          handleEdit(target);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-border-default bg-surface px-3 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                        Edit Record
+                      </button>
+                      {isMembershipVoided(activeHistoryRecord) ? (
+                        <button
+                          type="button"
+                          disabled={restoringId === activeHistoryRecord.id}
+                          onClick={() => handleRestore(activeHistoryRecord)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] px-3 py-2 text-xs font-semibold text-emerald-600 transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40"
+                        >
+                          <RotateCcw size={14} className={restoringId === activeHistoryRecord.id ? 'animate-spin' : ''} aria-hidden="true" />
+                          Restore
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteClick(activeHistoryRecord)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-[rgba(239,68,68,0.08)] px-3 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
+                        >
+                          <Ban size={14} aria-hidden="true" />
+                          Void
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </Motion.aside>
+              </Motion.div>
+            );
+          })() : null}
+        </AnimatePresence>,
+        document.body
+      ) : null}
+
+      {/* Portaled Add / Edit Membership Modal */}
+      {showFormModal && typeof document !== 'undefined' ? createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-red-900/20 backdrop-blur-sm p-4"
-          onClick={handleCloseDeleteModal}
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
+          onClick={closeFormModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="membership-form-title"
         >
           <div
-            className="bg-white rounded-2xl p-6 max-w-md w-full ring-1 ring-red-100 shadow-2xl"
+            className="my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-2xl rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-semibold mb-2">Void Membership Record</h3>
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <div>
+                <h2 id="membership-form-title" className="text-lg font-bold text-text-primary">
+                  {editingId ? 'Edit Membership Record' : 'Add Membership Record'}
+                </h2>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Configure plan dates, billing method, and member snapshot.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={closeFormModal}
+                aria-label="Close modal"
+                className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary disabled:opacity-40"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form noValidate onSubmit={handleSubmit} className="space-y-5">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label htmlFor="membership-client" className="block text-sm text-text-secondary mb-1">
+                    Active Client {!editingId ? <span className="text-danger" aria-hidden="true">*</span> : null}
+                  </label>
+                  <select
+                    ref={clientSelectRef}
+                    id="membership-client"
+                    value={form.clientId}
+                    onChange={(e) => handleClientChange(e.target.value)}
+                    className={`${inputClass} ${formErrors.clientId ? 'border-danger focus:ring-danger' : ''}`}
+                    required={!editingId}
+                    aria-invalid={!!formErrors.clientId}
+                    aria-describedby={formErrors.clientId ? 'membership-client-error' : undefined}
+                  >
+                    <option value="" className="bg-surface text-text-primary">Select an active client</option>
+                    {selectedClientMissing ? (
+                      <option value={form.clientId} className="bg-surface text-text-primary">
+                        {form.memberName || 'Historical client'} {form.memberEmail ? `(${form.memberEmail})` : ''}
+                      </option>
+                    ) : null}
+                    {clients.map((client) => (
+                      <option key={client.id} value={client.id} className="bg-surface text-text-primary">
+                        {client.name} {client.email ? `(${client.email})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {formErrors.clientId ? (
+                    <p id="membership-client-error" role="alert" className="mt-1 text-xs text-danger">
+                      {formErrors.clientId}
+                    </p>
+                  ) : null}
+                  {editingId && !form.clientId && (
+                    <p className="mt-1.5 text-xs text-amber-500">
+                      This legacy record has no clientId. Select a client only if you intend to link it.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-border-subtle bg-surface-muted/60 px-4 py-3 text-sm text-text-secondary">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted mb-1">Member Snapshot</p>
+                  <p className="font-semibold text-text-primary truncate">{form.memberName ? formatOwnerDisplayName(form.memberName) : 'Select a client'}</p>
+                  <p className="text-xs text-text-muted truncate">{form.memberEmail || '—'}</p>
+                </div>
+
+                <div>
+                  <label className="block text-sm text-text-secondary mb-1">Membership Type</label>
+                  <div className="inline-flex w-full rounded-xl border border-border-subtle bg-surface-muted p-1">
+                    {MEMBERSHIP_TYPES.map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        aria-pressed={form.membershipType === type}
+                        onClick={() => handleChange('membershipType', type)}
+                        className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-colors ${
+                          form.membershipType === type
+                            ? 'bg-red-600 text-white shadow-sm'
+                            : 'text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="membership-payment" className="block text-sm text-text-secondary mb-1">Payment Method</label>
+                  <select
+                    id="membership-payment"
+                    value={form.paymentMethod}
+                    onChange={(e) => handleChange('paymentMethod', e.target.value)}
+                    className={inputClass}
+                  >
+                    {PAYMENT_METHODS.map((method) => (
+                      <option key={method} value={method} className="bg-surface text-text-primary">
+                        {method}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="membership-start" className="block text-sm text-text-secondary mb-1">
+                    Subscription Start Date <span className="text-danger" aria-hidden="true">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      ref={startDateRef}
+                      id="membership-start"
+                      type="date"
+                      value={form.startDate}
+                      onChange={(e) => handleChange('startDate', e.target.value)}
+                      className={`${inputClass} ${formErrors.startDate ? 'border-danger focus:ring-danger' : ''}`}
+                      aria-invalid={!!formErrors.startDate}
+                      aria-describedby={formErrors.startDate ? 'membership-start-error' : undefined}
+                      required
+                    />
+                  </div>
+                  {formErrors.startDate ? (
+                    <p id="membership-start-error" role="alert" className="mt-1 text-xs text-danger">
+                      {formErrors.startDate}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="membership-expiration" className="block text-sm text-text-secondary">
+                      Subscription Expiration Date <span className="text-danger" aria-hidden="true">*</span>
+                    </label>
+                    {parseLocalDate(form.startDate) ? (
+                      <button
+                        type="button"
+                        onClick={() => handleChange('expirationDate', addPlanDuration(form.startDate, form.membershipType))}
+                        className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <Sparkles size={11} aria-hidden="true" />
+                        Auto-fill {form.membershipType === 'Yearly' ? '+1 year' : '+1 month'}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="relative">
+                    <input
+                      ref={expirationDateRef}
+                      id="membership-expiration"
+                      type="date"
+                      value={form.expirationDate}
+                      onChange={(e) => handleChange('expirationDate', e.target.value)}
+                      className={`${inputClass} ${formErrors.expirationDate ? 'border-danger focus:ring-danger' : ''}`}
+                      aria-invalid={!!formErrors.expirationDate}
+                      aria-describedby={formErrors.expirationDate ? 'membership-expiration-error' : undefined}
+                      required
+                    />
+                  </div>
+                  {formErrors.expirationDate ? (
+                    <p id="membership-expiration-error" role="alert" className="mt-1 text-xs text-danger">
+                      {formErrors.expirationDate}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              {(formErrors.overlap || liveOverlapWarning) ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-[rgba(245,158,11,0.12)] px-4 py-3 text-xs text-amber-500"
+                >
+                  <AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {formErrors.overlap || 'This date range overlaps an existing active membership for the selected client.'}
+                  </span>
+                </div>
+              ) : null}
+
+              {editingId ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-muted/50 px-4 py-3">
+                  <div>
+                    <p className="text-xs font-semibold text-text-primary">Member Reminder</p>
+                    <p className="text-[11px] text-text-muted">Send a manual expiration reminder notification to this member.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSendAlert}
+                    disabled={sendingAlert || saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border-default bg-surface px-3.5 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                  >
+                    <Bell size={14} aria-hidden="true" />
+                    {sendingAlert ? 'Sending...' : 'Send Alert'}
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-border-subtle">
+                <button
+                  type="button"
+                  onClick={closeFormModal}
+                  disabled={saving}
+                  className="px-5 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-50 text-text-secondary text-sm font-semibold transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                >
+                  {saving ? 'Saving…' : editingId ? 'Update Record' : 'Save Record'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      ) : null}
+
+      {/* Portaled 2-Step Void Modal */}
+      {deleteModal.open && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+          onClick={handleCloseDeleteModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="void-modal-title"
+        >
+          <div
+            className="my-auto w-full max-w-md rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-[rgba(239,68,68,0.1)] px-2.5 py-0.5 text-[11px] font-semibold text-red-500">
+                Step {deleteModal.step} of 2
+              </span>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleCloseDeleteModal}
+                aria-label="Close void modal"
+                className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted disabled:opacity-40"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <h3 id="void-modal-title" className="text-lg font-bold text-text-primary mb-2">Void Membership Record</h3>
 
             {deleteModal.step === 1 ? (
               <p className="text-sm text-text-secondary mb-6">
-                You are about to delete the record for{' '}
-                <span className="text-red-600 font-bold">{deleteModal.record?.memberName || 'this member'}</span>.
-                Continue to final confirmation?
+                You are about to void the record for{' '}
+                <span className="font-semibold text-text-primary">
+                  {formatOwnerDisplayName(deleteModal.record?.memberName)}
+                </span>
+                . Continue to final confirmation?
               </p>
             ) : (
-              <p className="text-sm text-red-700 mb-6">
-                Final confirmation: this will hide the membership from active records but preserve its history. It can be restored later.
+              <p className="text-sm text-red-500 mb-6">
+                Final confirmation: this will archive and hide the membership from active records while preserving its history. It can be restored anytime.
               </p>
             )}
 
@@ -922,14 +2019,14 @@ resetForm();
                   <button
                     type="button"
                     onClick={handleCloseDeleteModal}
-                    className="flex-1 py-2.5 rounded-lg bg-surface-subtle hover:bg-surface-muted text-text-secondary font-medium transition-colors"
+                    className="flex-1 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted text-text-secondary text-sm font-semibold transition-colors"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleDeleteStepForward}
-                    className="flex-1 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition-colors"
+                    className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition-colors"
                   >
                     Continue
                   </button>
@@ -940,7 +2037,7 @@ resetForm();
                     type="button"
                     disabled={deleting}
                     onClick={handleDeleteStepBack}
-                    className="flex-1 py-2.5 rounded-lg bg-surface-subtle hover:bg-surface-muted disabled:opacity-50 text-text-secondary font-medium transition-colors"
+                    className="flex-1 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-50 text-text-secondary text-sm font-semibold transition-colors"
                   >
                     Back
                   </button>
@@ -948,7 +2045,7 @@ resetForm();
                     type="button"
                     disabled={deleting}
                     onClick={handleDeleteConfirm}
-                    className="flex-1 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-medium transition-colors"
+                    className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
                   >
                     {deleting ? 'Voiding...' : 'Void Membership'}
                   </button>
@@ -956,28 +2053,82 @@ resetForm();
               )}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null}
 
-      {renewalModal.open && renewalModal.period && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setRenewalModal({ open: false, record: null, period: null })}>
-          <div className="card-base w-full max-w-md bg-surface p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold text-text-primary mb-2">Confirm Renewal</h3>
-            <p className="text-sm text-text-secondary mb-4">
-              Renewing will create a new membership record. New period:
-            </p>
-            <div className="rounded-lg bg-surface-subtle p-3 text-sm mb-4">
-              <p><span className="font-semibold">Start:</span> {renewalModal.period.startDate}</p>
-              <p><span className="font-semibold">Expiration:</span> {renewalModal.period.expirationDate}</p>
+      {/* Portaled Renewal Modal */}
+      {renewalModal.open && renewalModal.period && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+          onClick={closeRenewalModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="renew-modal-title"
+        >
+          <div
+            className="my-auto w-full max-w-md rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                  <Calendar size={16} aria-hidden="true" />
+                </span>
+                <h3 id="renew-modal-title" className="text-lg font-bold text-text-primary">Confirm Renewal</h3>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={closeRenewalModal}
+                aria-label="Close renewal modal"
+                className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted disabled:opacity-40"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
             </div>
-            <div className="flex gap-2 justify-end">
-              <button type="button" onClick={() => setRenewalModal({ open: false, record: null, period: null })} className="btn-secondary text-xs">Cancel</button>
-              <button type="button" onClick={confirmRenew} disabled={saving} className="btn-primary text-xs">{saving ? 'Renewing...' : 'Confirm Renewal'}</button>
+
+            <p className="text-sm text-text-secondary mb-4">
+              Renewing <span className="font-semibold text-text-primary">{formatOwnerDisplayName(renewalModal.record?.memberName)}</span> ({renewalModal.record?.membershipType || 'Plan'}) will create a new membership record.
+            </p>
+
+            <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-4 space-y-2.5 text-xs tabular-nums mb-5">
+              <div>
+                <p className="text-text-muted uppercase tracking-[0.12em] text-[10px] font-semibold">Current Period</p>
+                <p className="mt-0.5 font-medium text-text-secondary">
+                  {formatDisplayDate(renewalModal.record?.startDate)} → {formatDisplayDate(renewalModal.record?.expirationDate)}
+                </p>
+              </div>
+              <div className="border-t border-border-subtle pt-2.5">
+                <p className="text-emerald-500 uppercase tracking-[0.12em] text-[10px] font-semibold">New Period</p>
+                <p className="mt-0.5 text-sm font-bold text-text-primary">
+                  {formatDisplayDate(renewalModal.period.startDate)} → {formatDisplayDate(renewalModal.period.expirationDate)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={closeRenewalModal}
+                className="flex-1 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-50 text-text-secondary text-sm font-semibold transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmRenew}
+                disabled={saving}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+              >
+                {saving ? 'Renewing...' : 'Confirm Renewal'}
+              </button>
             </div>
           </div>
-        </div>
-      )}
-
+        </div>,
+        document.body
+      ) : null}
     </div>
   );
 }
