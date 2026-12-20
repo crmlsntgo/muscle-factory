@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'motion/react';
+import { motion as Motion } from 'motion/react';
 import { ArrowUpRight, RotateCcw, Search, X } from 'lucide-react';
 import { FaArrowRight } from 'react-icons/fa';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
@@ -187,6 +187,10 @@ export default function LandingPage() {
                 Start Free Account
               </Link>
             </div>
+
+            <p className="mt-3 max-w-md text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Built for Day-1 members and seasoned lifters—plain-English tooltips guide every target, no spreadsheet needed.
+            </p>
           </div>
         </div>
       </section>
@@ -250,7 +254,7 @@ export default function LandingPage() {
         ref={setSectionRef('locations')}
         className="w-full scroll-mt-28 bg-slate-50"
       >
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 18 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
@@ -369,12 +373,12 @@ export default function LandingPage() {
                             >
                               {active ? (
                                 <>
-                                  <motion.span
+                                  <Motion.span
                                     layoutId="activeBranchWash"
                                     aria-hidden="true"
                                     className="pointer-events-none absolute inset-0 rounded-xl border border-red-500/40 bg-red-500/[0.09]"
                                   />
-                                  <motion.span
+                                  <Motion.span
                                     layoutId="activeBranchBar"
                                     aria-hidden="true"
                                     className="pointer-events-none absolute left-1 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-full bg-red-500"
@@ -446,7 +450,7 @@ export default function LandingPage() {
               </div>
             </div>
           </div>
-        </motion.div>
+        </Motion.div>
       </section>
 
       <main className="relative mx-auto max-w-7xl px-4 pb-14 pt-14 sm:px-6 sm:pt-16 lg:px-8 lg:pb-20 lg:pt-20 space-y-24">
