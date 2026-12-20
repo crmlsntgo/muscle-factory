@@ -10,6 +10,9 @@ const toNumber = (value, fallback = 0) => {
   return Number.isFinite(num) ? num : fallback;
 };
 
+const CALCULATOR_SYNC_TOLERANCE_MS = 15000;
+const MACRO_KEYS = ['protein', 'carbs', 'fats'];
+
 const toTimestampMs = (value) => {
   if (!value) return 0;
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
@@ -30,22 +33,29 @@ const toTimestampMs = (value) => {
     return Number.isNaN(t) ? 0 : t;
   }
   if (typeof value.seconds === 'number') {
-    const seconds = value.seconds ?? 0;
+    const seconds = value.seconds;
     const nanoseconds = value.nanoseconds ?? 0;
+    if (!Number.isFinite(seconds) || !Number.isFinite(nanoseconds)) return 0;
     return seconds * 1000 + Math.floor(nanoseconds / 1_000_000);
   }
   return 0;
 };
 
 const normalizeMacroSplit = (macroSplit) => {
-  if (!macroSplit) return null;
+  if (!macroSplit || typeof macroSplit !== 'object') return null;
 
-  const protein = toNumber(macroSplit.protein, 0);
-  const carbs = toNumber(macroSplit.carbs, 0);
-  const fats = toNumber(macroSplit.fats, 0);
+  const normalized = {};
+  for (const key of MACRO_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(macroSplit, key)) return null;
+    const raw = macroSplit[key];
+    if (raw === null || raw === '' || typeof raw === 'boolean') return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) return null;
+    normalized[key] = Math.max(0, Math.round(value));
+  }
 
-  if (protein <= 0 && carbs <= 0 && fats <= 0) return null;
-  return { protein, carbs, fats };
+  if (normalized.protein <= 0 && normalized.carbs <= 0 && normalized.fats <= 0) return null;
+  return normalized;
 };
 
 const buildProfileCalc = (profileData) => {
@@ -86,10 +96,22 @@ export const resolveUserTargets = (goalData, profileData) => {
   const goalCalories = toNumber(goalData?.targetCalories, 0);
   const goalMacros = normalizeMacroSplit(goalData?.macroSplit);
   const profileUpdatedAtMs = toTimestampMs(profileData?.updatedAt);
-  const goalStartMs = toTimestampMs(goalData?.startDate);
+  const goalUpdatedAtMs = toTimestampMs(goalData?.updatedAt);
+  const goalStartDateMs = toTimestampMs(goalData?.startDate);
+  const goalStartMs = goalUpdatedAtMs > 0 ? goalUpdatedAtMs : goalStartDateMs;
 
   const hasGoalTarget = Boolean(goalData) && goalCalories > 0 && Boolean(goalMacros);
-  const profileIsNewer = hasGoalTarget && profileUpdatedAtMs > goalStartMs && Boolean(profileCalc);
+  const isCalculatorSyncRace =
+    goalData?.source === 'calculator' &&
+    goalData?.goalType === profileData?.goal &&
+    profileUpdatedAtMs > 0 &&
+    goalStartMs > 0 &&
+    Math.abs(profileUpdatedAtMs - goalStartMs) < CALCULATOR_SYNC_TOLERANCE_MS;
+  const profileIsNewer =
+    hasGoalTarget &&
+    profileUpdatedAtMs > goalStartMs &&
+    Boolean(profileCalc) &&
+    !isCalculatorSyncRace;
   const useGoal = hasGoalTarget && !profileIsNewer;
 
   if (useGoal) {
@@ -108,7 +130,7 @@ export const resolveUserTargets = (goalData, profileData) => {
       bmr: storedBmr > 0 ? Math.round(storedBmr) : Math.round(profileCalc?.bmr || 0),
       tdee: storedTdee > 0 ? Math.round(storedTdee) : Math.round(profileCalc?.tdee || 0),
       source: goalData?.source === 'calculator' ? 'calculator' : 'goal',
-      updatedAt: goalData?.startDate || profileData?.updatedAt || null,
+      updatedAt: goalData?.updatedAt || goalData?.startDate || profileData?.updatedAt || null,
     };
   }
 

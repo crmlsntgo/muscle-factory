@@ -1061,9 +1061,9 @@ export default function FoodLogPage() {
         </div>
       </Motion.div>
 
-      {selectedCount > 0 && typeof document !== 'undefined' ? createPortal((
-        <div className="fixed inset-x-0 bottom-0 z-[120] px-3 pb-3 sm:px-6 sm:pb-5 pointer-events-none">
-          <div className="pointer-events-auto mx-auto max-w-full w-full flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface/95 backdrop-blur-md px-4 py-3 shadow-2xl sm:flex-row sm:items-center sm:justify-between">
+      {selectedCount > 0 ? (
+        <div className="sticky bottom-4 z-[120]">
+          <div className="flex w-full flex-col gap-2 rounded-2xl border border-border-subtle bg-surface/95 px-4 py-3 shadow-2xl backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-text-primary tabular-nums">
                 {selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected
@@ -1092,8 +1092,6 @@ export default function FoodLogPage() {
             </div>
           </div>
         </div>
-        ),
-        document.body
       ) : null}
 
       {showBatchModal && typeof document !== 'undefined' ? createPortal((
