@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   Info,
+  KeyRound,
   Lock,
   Megaphone,
   Newspaper,
@@ -1306,20 +1307,20 @@ export default function AdminControlPage() {
               aria-labelledby="lockdown-modal-title"
             >
               <div
-                className="my-auto w-full max-w-md space-y-5 rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+                className="my-auto w-full max-w-lg space-y-5 rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent">
                       <Lock size={18} aria-hidden="true" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <h3 id="lockdown-modal-title" className="text-lg font-bold text-text-primary">
                         Activate Lockdown Mode
                       </h3>
                       <p className="text-xs text-text-muted">
-                        Set a secret 6-digit PIN to restrict this browser to Gym Logs.
+                        Set a 6-digit PIN to restrict this browser session to Gym Logs.
                       </p>
                     </div>
                   </div>
@@ -1328,7 +1329,7 @@ export default function AdminControlPage() {
                     disabled={activatingLockdown}
                     aria-label="Close lockdown modal"
                     onClick={closeLockdownModal}
-                    className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted disabled:opacity-40"
+                    className="shrink-0 rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted disabled:opacity-40"
                   >
                     <X size={18} aria-hidden="true" />
                   </button>
@@ -1359,7 +1360,7 @@ export default function AdminControlPage() {
                         }`}
                         placeholder="••••••"
                         aria-invalid={!!pinErrors.pin}
-                        aria-describedby={pinErrors.pin ? 'lockdown-pin-error' : 'lockdown-pin-hint'}
+                        aria-describedby={pinErrors.pin ? 'lockdown-pin-error' : undefined}
                         required
                       />
                       <button
@@ -1436,44 +1437,45 @@ export default function AdminControlPage() {
                     </div>
                   ) : null}
 
-                  <p id="lockdown-pin-hint" className="text-xs text-text-muted">
-                    After activation, all pages except Gym Logs are restricted in this browser session.
-                  </p>
-
                   <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-                        <Unlock size={13} aria-hidden="true" />
+                        <KeyRound size={13} aria-hidden="true" />
                         One-Time Unlock URL
                       </span>
                       <span className="rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.12)] px-2 py-0.5 text-[10px] font-semibold text-amber-500">
                         Works once
                       </span>
                     </div>
-                    <code className="block w-full rounded-lg border border-border-default bg-surface px-2.5 py-2 font-mono text-xs text-text-primary break-all">
-                      {pendingUnlockUrl || 'Generating secure link...'}
-                    </code>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+                      <input
+                        type="text"
+                        readOnly
+                        value={pendingUnlockUrl || 'Generating secure link...'}
+                        aria-label="One-time unlock URL"
+                        onFocus={(e) => e.currentTarget.select()}
+                        className="min-w-0 flex-1 rounded-lg border border-border-default bg-surface px-2.5 py-2 font-mono text-xs text-text-primary overflow-x-auto whitespace-nowrap select-all focus:outline-none focus:ring-2 focus:ring-red-500/25 focus:border-red-500"
+                      />
                       <button
                         type="button"
                         onClick={handleCopyPendingUnlockPath}
-                        disabled={!pendingUnlockPath}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                        disabled={!pendingUnlockUrl}
+                        className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
                       >
                         {copiedKey === 'lockdown-modal-path' ? (
                           <Check size={14} className="text-emerald-500" aria-hidden="true" />
                         ) : (
                           <Copy size={14} aria-hidden="true" />
                         )}
-                        <span>{copiedKey === 'lockdown-modal-path' ? 'Copied URL' : 'Copy URL'}</span>
+                        <span>{copiedKey === 'lockdown-modal-path' ? 'Copied' : 'Copy'}</span>
                       </button>
                     </div>
                     <p className="text-[11px] leading-relaxed text-text-muted">
-                      This link works once and expires after unlock. Save it now—it will be hidden during lockdown.
+                      Save this link now—it expires after unlock and stays hidden during lockdown.
                     </p>
                   </div>
 
-                  <label className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-surface-subtle p-3 text-xs text-text-secondary cursor-pointer">
+                  <label className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-surface-subtle p-3 text-xs text-text-secondary cursor-pointer transition-colors hover:border-border-default hover:bg-surface-muted">
                     <input
                       type="checkbox"
                       checked={lockdownLinkConfirmed}
