@@ -23,6 +23,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   User,
@@ -34,6 +35,7 @@ import {
   getClients,
   getGymLogs,
   getMemberships,
+  restoreGymLog,
   updateGymLog,
   voidGymLog,
 } from '../services/firestoreService';
@@ -208,6 +210,7 @@ export default function GymLogsPage() {
   const [bulkApproving, setBulkApproving] = useState(false);
   const [checkingOutId, setCheckingOutId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [restoringId, setRestoringId] = useState(null);
 
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, memberName: '' });
   const [overrideModal, setOverrideModal] = useState({
@@ -471,48 +474,64 @@ export default function GymLogsPage() {
     e.preventDefault();
     if (saving) return;
 
-    if (isWalkInDailyPass) {
-      toast.error('Walk-in guest check-ins require enabling optional clientId in createGymLog.');
-      return;
-    }
-
     const cleanedName = form.memberName.replace(/\s+/g, ' ').trim();
     const cleanedOverrideReason = form.membershipOverrideReason.replace(/\s+/g, ' ').trim();
 
     const nextErrors = { ...initialFormErrors };
-    if (!form.clientId) {
+    if (isWalkInDailyPass) {
+      if (!cleanedName) {
+        nextErrors.member = 'Enter a walk-in guest name.';
+      } else if (cleanedName.length > 80) {
+        nextErrors.member = 'Guest name must be 80 characters or fewer.';
+      }
+    } else if (!form.clientId) {
       nextErrors.member = 'Select a registered member.';
     }
+
     if (!parseLocalDate(form.date)) {
       nextErrors.date = 'Select a valid check-in date.';
     }
-    if (form.subscriptionType === 'monthly subscription' && !clientEligibility?.eligible) {
+    if (!isWalkInDailyPass && form.subscriptionType === 'monthly subscription' && !clientEligibility?.eligible) {
       if (!form.membershipOverride || !cleanedOverrideReason) {
         nextErrors.override = 'Active monthly plan required, or authorize an admin override with a reason.';
       }
-    } else if (form.membershipOverride && !cleanedOverrideReason) {
+    } else if (!isWalkInDailyPass && form.membershipOverride && !cleanedOverrideReason) {
       nextErrors.override = 'Enter a reason for the membership override.';
     }
 
     if (Object.values(nextErrors).some(Boolean)) {
       setFormErrors(nextErrors);
-      if (nextErrors.member) memberSelectRef.current?.focus();
-      else if (nextErrors.date) dateInputRef.current?.focus();
+      if (nextErrors.member) {
+        if (isWalkInDailyPass) walkinInputRef.current?.focus();
+        else memberSelectRef.current?.focus();
+      } else if (nextErrors.date) dateInputRef.current?.focus();
       else if (nextErrors.override) overrideInputRef.current?.focus();
       return;
     }
 
-    const payload = {
-      clientId: form.clientId,
-      memberName: cleanedName,
-      subscriptionType: form.subscriptionType,
-      date: form.date,
-      timeIn: form.timeIn || getCurrentTimeStr(),
-      timeOut: form.timeOut || null,
-      approved: false,
-      membershipOverride: form.membershipOverride,
-      membershipOverrideReason: cleanedOverrideReason,
-    };
+    const payload = isWalkInDailyPass
+      ? {
+          clientId: null,
+          memberName: cleanedName,
+          subscriptionType: 'daily pass',
+          date: form.date,
+          timeIn: form.timeIn || getCurrentTimeStr(),
+          timeOut: form.timeOut || null,
+          approved: false,
+          membershipOverride: false,
+          membershipOverrideReason: '',
+        }
+      : {
+          clientId: form.clientId,
+          memberName: cleanedName,
+          subscriptionType: form.subscriptionType,
+          date: form.date,
+          timeIn: form.timeIn || getCurrentTimeStr(),
+          timeOut: form.timeOut || null,
+          approved: false,
+          membershipOverride: form.membershipOverride,
+          membershipOverrideReason: cleanedOverrideReason,
+        };
 
     setFormErrors(initialFormErrors);
     setSaving(true);
@@ -532,6 +551,7 @@ export default function GymLogsPage() {
         'archived-client': 'Archived members cannot receive new attendance records.',
         'membership-ineligible': 'This member does not have an active membership for the selected date.',
         'client-not-found': 'The selected member no longer exists.',
+        'missing-member-name': 'Enter a walk-in guest name before recording attendance.',
       };
       toast.error(knownMessages[err?.code] || 'Failed to record check-in');
     } finally {
@@ -593,6 +613,25 @@ export default function GymLogsPage() {
       toast.error('Failed to void gym log');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleRestoreLog = async (log) => {
+    if (!log?.id || restoringId) return;
+    setRestoringId(log.id);
+    try {
+      await restoreGymLog(log.id);
+      setLogs((prev) =>
+        prev.map((row) =>
+          row.id === log.id ? { ...row, status: 'active', voidedAt: null } : row
+        )
+      );
+      toast.success('Log entry restored');
+    } catch {
+      console.error('Failed to restore gym log');
+      toast.error('Failed to restore gym log');
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -1202,7 +1241,7 @@ export default function GymLogsPage() {
               </div>
 
               {isWalkInDailyPass ? (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <input
                     ref={walkinInputRef}
                     id="walkin-member-input"
@@ -1212,14 +1251,18 @@ export default function GymLogsPage() {
                     value={form.memberName}
                     onChange={(e) => handleChange('memberName', e.target.value)}
                     placeholder="Enter walk-in guest name (e.g., Juan Dela Cruz)"
-                    className={inputClass}
+                    className={`${inputClass} ${formErrors.member ? 'border-danger focus:ring-danger' : ''}`}
+                    aria-invalid={!!formErrors.member}
+                    aria-describedby={formErrors.member ? 'walkin-member-error' : undefined}
                   />
-                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-[rgba(245,158,11,0.1)] px-3.5 py-2.5 text-xs text-amber-500">
-                    <Info size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      Walk-in guest check-ins require enabling optional <code className="font-mono">clientId</code> in <code className="font-mono">createGymLog</code> — switch to <strong>Registered Member</strong> to log right now.
-                    </span>
-                  </div>
+                  {formErrors.member ? (
+                    <p id="walkin-member-error" role="alert" className="text-xs text-danger">
+                      {formErrors.member}
+                    </p>
+                  ) : null}
+                  <p className="text-xs text-text-muted tabular-nums">
+                    ₱{ENTRY_COST} standard entry — no account required.
+                  </p>
                 </div>
               ) : (
                 <div>
@@ -1396,7 +1439,11 @@ export default function GymLogsPage() {
               )}
 
             {/* Step C: Date & Time Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-2">
+                3. Date &amp; Time
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label htmlFor="checkin-date" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1">
                   Date <span className="text-danger" aria-hidden="true">*</span>
@@ -1463,22 +1510,30 @@ export default function GymLogsPage() {
                 />
               </div>
             </div>
+            </div>
 
             <div className="flex items-center justify-end pt-2">
               <button
                 type="submit"
                 disabled={
                   saving ||
-                  isWalkInDailyPass ||
-                  !form.clientId ||
-                  (form.subscriptionType === 'monthly subscription' &&
-                    !clientEligibility?.eligible &&
-                    (!form.membershipOverride || !form.membershipOverrideReason.trim()))
+                  (isWalkInDailyPass
+                    ? !form.memberName.trim() || !form.date
+                    : !form.clientId ||
+                      (form.subscriptionType === 'monthly subscription' &&
+                        !clientEligibility?.eligible &&
+                        (!form.membershipOverride || !form.membershipOverrideReason.trim())))
                 }
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-600/20 transition-colors hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
               >
                 <Plus size={16} aria-hidden="true" />
-                <span>{saving ? 'Recording Check-in...' : 'Check In Member'}</span>
+                <span>
+                  {saving
+                    ? 'Recording Check-in...'
+                    : isWalkInDailyPass
+                      ? 'Check In Guest'
+                      : 'Check In Member'}
+                </span>
               </button>
             </div>
           </form>
@@ -1848,25 +1903,38 @@ export default function GymLogsPage() {
                               <span>{log.approved ? 'Approved' : 'Pending'}</span>
                             </label>
 
-                            {!lockdownActive && !isVoid && (
-                              <div className="flex items-center gap-1.5">
+                            {!lockdownActive && (
+                              isVoid ? (
                                 <button
                                   type="button"
-                                  aria-label={`Edit ${log.memberName}`}
-                                  onClick={() => handleEditStart(log)}
-                                  className="p-1.5 rounded-lg border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent"
+                                  aria-label={`Restore ${log.memberName}`}
+                                  disabled={restoringId === log.id}
+                                  onClick={() => handleRestoreLog(log)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
                                 >
-                                  <Pencil size={14} aria-hidden="true" />
+                                  <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
+                                  <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Void ${log.memberName}`}
-                                  onClick={() => handleDeleteClick(log)}
-                                  className="p-1.5 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 hover:bg-[rgba(239,68,68,0.16)]"
-                                >
-                                  <Ban size={14} aria-hidden="true" />
-                                </button>
-                              </div>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    aria-label={`Edit ${log.memberName}`}
+                                    onClick={() => handleEditStart(log)}
+                                    className="p-1.5 rounded-lg border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent"
+                                  >
+                                    <Pencil size={14} aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Void ${log.memberName}`}
+                                    onClick={() => handleDeleteClick(log)}
+                                    className="p-1.5 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 hover:bg-[rgba(239,68,68,0.16)]"
+                                  >
+                                    <Ban size={14} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              )
                             )}
                           </div>
                         </>
@@ -2079,7 +2147,19 @@ export default function GymLogsPage() {
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                  {!isVoid && (
+                                  {isVoid ? (
+                                    <button
+                                      type="button"
+                                      aria-label={`Restore ${log.memberName}`}
+                                      title="Restore"
+                                      disabled={restoringId === log.id}
+                                      onClick={() => handleRestoreLog(log)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
+                                    >
+                                      <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
+                                      <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
+                                    </button>
+                                  ) : (
                                     <>
                                       <button
                                         type="button"

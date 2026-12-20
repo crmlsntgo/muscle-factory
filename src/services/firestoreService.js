@@ -1095,11 +1095,43 @@ export const markNotificationAsRead = async (docId) => {
 
 // ─── Gym Logs ───────────────────────────────────────────
 export const createGymLog = async (data) => {
-  const clientId = getCanonicalClientId(data);
+  const subscriptionType = String(data?.subscriptionType || '').trim().toLowerCase();
+  const rawClientId = getCanonicalClientId(data);
+  const clientId = typeof rawClientId === 'string' ? rawClientId.trim() || null : rawClientId || null;
+
   if (!clientId) {
-    const error = new Error('Select an active member before recording attendance.');
-    error.code = 'missing-client';
-    throw error;
+    if (subscriptionType !== 'daily pass') {
+      const error = new Error('Select an active member before recording attendance.');
+      error.code = 'missing-client';
+      throw error;
+    }
+
+    const memberName =
+      typeof data?.memberName === 'string' ? data.memberName.replace(/\s+/g, ' ').trim() : '';
+    if (!memberName) {
+      const error = new Error('Enter a walk-in guest name before recording attendance.');
+      error.code = 'missing-member-name';
+      throw error;
+    }
+
+    return runTransaction(db, async (transaction) => {
+      const newRef = doc(collection(db, 'gymLogs'));
+      transaction.set(newRef, {
+        ...data,
+        clientId: null,
+        memberName,
+        subscriptionType: 'daily pass',
+        approved: false,
+        status: 'active',
+        membershipEligibility: 'daily-pass',
+        membershipOverlap: false,
+        membershipOverride: false,
+        membershipOverrideReason: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return newRef.id;
+    });
   }
 
   return runTransaction(db, async (transaction) => {
@@ -1295,6 +1327,28 @@ export const voidGymLog = async (docId) => {
     transaction.update(doc(db, 'gymLogs', docId), {
       status: 'void',
       voidedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (clientId && date) {
+      const guardRef = doc(db, 'attendanceGuards', `${clientId}_${date}`);
+      transaction.set(guardRef, { clientId, date, updatedAt: serverTimestamp() }, { merge: true });
+    }
+  });
+};
+
+export const restoreGymLog = async (docId) => {
+  if (!docId) throw new Error('Gym log ID is required.');
+  return runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(doc(db, 'gymLogs', docId));
+    if (!snap.exists()) throw new Error('Gym log entry not found.');
+    const data = snap.data();
+    const clientId = data.clientId || null;
+    const date = data.date || null;
+
+    transaction.update(doc(db, 'gymLogs', docId), {
+      status: 'active',
+      voidedAt: null,
       updatedAt: serverTimestamp(),
     });
 
