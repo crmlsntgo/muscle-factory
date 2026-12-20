@@ -531,11 +531,13 @@ export default function MembershipPage() {
       await fetchRecords({ silent: true });
     } catch (err) {
       console.error('Failed to renew membership');
-      toast.error(
-        err?.code === 'membership-overlap'
-          ? 'This renewal overlaps an existing membership record.'
-          : 'Failed to renew membership'
-      );
+      const knownMessages = {
+        'membership-overlap': 'This renewal overlaps an existing membership record.',
+        'membership-voided': 'Voided memberships cannot be renewed. Restore the record first.',
+        'client-not-found': 'The linked client record could not be found.',
+        'invalid-membership-client': 'This client is archived or belongs to another admin account.',
+      };
+      toast.error(knownMessages[err?.code] || 'Failed to renew membership');
     } finally {
       setSaving(false);
     }

@@ -764,7 +764,9 @@ export const createMembership = async (data) => {
   await validateMembershipClient(clientId);
 
   return runTransaction(db, async (transaction) => {
-    const existingSnap = await transaction.get(
+    const guardRef = doc(db, 'membershipGuards', clientId);
+    await transaction.get(guardRef);
+    const existingSnap = await getDocs(
       query(collection(db, 'membership'), where('clientId', '==', clientId))
     );
     const existing = existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
@@ -783,7 +785,6 @@ export const createMembership = async (data) => {
       updatedAt: serverTimestamp(),
     });
 
-    const guardRef = doc(db, 'membershipGuards', clientId);
     transaction.set(guardRef, { clientId, updatedAt: serverTimestamp() }, { merge: true });
 
     return newRef.id;
@@ -815,8 +816,10 @@ export const updateMembership = async (docId, data) => {
     const clientId = data.clientId || current.clientId || null;
     if (clientId) await validateMembershipClient(clientId);
 
-    if (clientId) {
-      const existingSnap = await transaction.get(
+    const guardRef = clientId ? doc(db, 'membershipGuards', clientId) : null;
+    if (guardRef) {
+      await transaction.get(guardRef);
+      const existingSnap = await getDocs(
         query(collection(db, 'membership'), where('clientId', '==', clientId))
       );
       const existing = existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
@@ -833,8 +836,7 @@ export const updateMembership = async (docId, data) => {
       updatedAt: serverTimestamp(),
     });
 
-    if (clientId) {
-      const guardRef = doc(db, 'membershipGuards', clientId);
+    if (guardRef) {
       transaction.set(guardRef, { clientId, updatedAt: serverTimestamp() }, { merge: true });
     }
 
@@ -868,8 +870,10 @@ export const restoreMembership = async (docId) => {
     const data = snap.data();
     const clientId = data.clientId || null;
 
-    if (clientId) {
-      const existingSnap = await transaction.get(
+    const guardRef = clientId ? doc(db, 'membershipGuards', clientId) : null;
+    if (guardRef) {
+      await transaction.get(guardRef);
+      const existingSnap = await getDocs(
         query(collection(db, 'membership'), where('clientId', '==', clientId))
       );
       const existing = existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
@@ -887,8 +891,7 @@ export const restoreMembership = async (docId) => {
       updatedAt: serverTimestamp(),
     });
 
-    if (clientId) {
-      const guardRef = doc(db, 'membershipGuards', clientId);
+    if (guardRef) {
       transaction.set(guardRef, { clientId, updatedAt: serverTimestamp() }, { merge: true });
     }
   });
@@ -913,7 +916,9 @@ export const renewMembership = async (docId, today = new Date()) => {
     if (!clientId) throw new Error('A valid active client is required to renew this membership.');
     await validateMembershipClient(clientId);
 
-    const existingSnap = await transaction.get(
+    const guardRef = doc(db, 'membershipGuards', clientId);
+    await transaction.get(guardRef);
+    const existingSnap = await getDocs(
       query(collection(db, 'membership'), where('clientId', '==', clientId))
     );
     const clientMemberships = existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() }));
@@ -949,7 +954,6 @@ export const renewMembership = async (docId, today = new Date()) => {
       updatedAt: serverTimestamp(),
     });
 
-    const guardRef = doc(db, 'membershipGuards', clientId);
     transaction.set(guardRef, { clientId, updatedAt: serverTimestamp() }, { merge: true });
 
     return newRef.id;
@@ -1148,7 +1152,10 @@ export const createGymLog = async (data) => {
       throw error;
     }
 
-    const membershipSnap = await transaction.get(
+    const guardRef = doc(db, 'attendanceGuards', `${clientId}_${data.date}`);
+    await transaction.get(guardRef);
+
+    const membershipSnap = await getDocs(
       query(collection(db, 'membership'), where('clientId', '==', clientId))
     );
     const eligibility = evaluateMembershipEligibility(
@@ -1169,7 +1176,7 @@ export const createGymLog = async (data) => {
       }
     }
 
-    const existingSnap = await transaction.get(
+    const existingSnap = await getDocs(
       query(
         collection(db, 'gymLogs'),
         where('clientId', '==', clientId),
@@ -1202,7 +1209,6 @@ export const createGymLog = async (data) => {
       updatedAt: serverTimestamp(),
     });
 
-    const guardRef = doc(db, 'attendanceGuards', `${clientId}_${data.date}`);
     transaction.set(guardRef, { clientId, date: data.date, updatedAt: serverTimestamp() }, { merge: true });
 
     return newRef.id;
@@ -1249,9 +1255,18 @@ export const updateGymLog = async (docId, data) => {
     const nextSubscriptionType = data.subscriptionType || existingData.subscriptionType;
     let eligibilityFields = {};
 
+    const guardDate = data.date || existingData.date;
+    const guardRef =
+      existingData.clientId && guardDate
+        ? doc(db, 'attendanceGuards', `${existingData.clientId}_${guardDate}`)
+        : null;
+    if (guardRef) {
+      await transaction.get(guardRef);
+    }
+
     if (dateChanged || subscriptionChanged) {
       const membershipSnap = existingData.clientId
-        ? await transaction.get(
+        ? await getDocs(
             query(collection(db, 'membership'), where('clientId', '==', existingData.clientId))
           )
         : { docs: [] };
@@ -1283,7 +1298,7 @@ export const updateGymLog = async (docId, data) => {
     }
 
     if (existingData.clientId && data.timeOut === null && existingData.status !== 'void') {
-      const duplicateSnap = await transaction.get(
+      const duplicateSnap = await getDocs(
         query(
           collection(db, 'gymLogs'),
           where('clientId', '==', existingData.clientId),
@@ -1309,9 +1324,8 @@ export const updateGymLog = async (docId, data) => {
       updatedAt: serverTimestamp(),
     });
 
-    if (existingData.clientId && (data.date || existingData.date)) {
-      const guardRef = doc(db, 'attendanceGuards', `${existingData.clientId}_${data.date || existingData.date}`);
-      transaction.set(guardRef, { clientId: existingData.clientId, date: data.date || existingData.date, updatedAt: serverTimestamp() }, { merge: true });
+    if (guardRef) {
+      transaction.set(guardRef, { clientId: existingData.clientId, date: guardDate, updatedAt: serverTimestamp() }, { merge: true });
     }
   });
 };
