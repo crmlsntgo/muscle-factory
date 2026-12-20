@@ -1,6 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
-import { HiOutlineBell } from 'react-icons/hi';
+import { motion as Motion, useReducedMotion } from 'motion/react';
+import {
+  Bell,
+  BellRing,
+  CalendarClock,
+  ChevronRight,
+  CreditCard,
+  Newspaper,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLockdown } from '../../context/useLockdown';
 import {
@@ -11,6 +23,30 @@ import {
 } from '../../services/firestoreService';
 
 const MEMBER_SYSTEM_ALERTS = [];
+
+const NOTIFICATION_TYPE_META = {
+  promotion: { label: 'Promotion', Icon: Sparkles },
+  'gym-news': { label: 'Gym News', Icon: Newspaper },
+  schedule: { label: 'Schedule', Icon: CalendarClock },
+  maintenance: { label: 'Maintenance', Icon: Wrench },
+  'membership-expiring': { label: 'Membership', Icon: CreditCard },
+  'manual-member-alert': { label: 'Membership Alert', Icon: BellRing },
+};
+
+const getNotificationTypeMeta = (type) => {
+  if (typeof type === 'string') {
+    const meta = NOTIFICATION_TYPE_META[type];
+    if (meta) return meta;
+  }
+
+  return { label: 'Notification', Icon: Bell };
+};
+
+const getAudienceLabel = (role) => {
+  if (role === 'all') return 'All Users';
+  if (role === 'admin') return 'Admins Only';
+  return null;
+};
 
 const getDaysUntil = (dateString) => {
   if (!dateString) return null;
@@ -34,6 +70,7 @@ const formatNotificationTime = (value) => {
   return date.toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
+    year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
   });
@@ -54,6 +91,10 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
   const [dragging, setDragging] = useState(false);
   const startXRef = useRef(0);
   const movedRef = useRef(false);
+
+  const typeMeta = getNotificationTypeMeta(notification.type);
+  const TypeIcon = typeMeta.Icon;
+  const isUnread = !notification.read;
 
   const handlePointerDown = (event) => {
     startXRef.current = event.clientX;
@@ -95,7 +136,7 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
   };
 
   return (
-    <div className="relative overflow-hidden border-b border-border-subtle last:border-b-0">
+    <div className="relative min-w-0 overflow-hidden bg-surface">
       <button
         type="button"
         onClick={handleClick}
@@ -108,20 +149,50 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
           transition: dragging ? 'none' : 'transform 180ms ease',
           touchAction: 'pan-y',
         }}
-        className={`w-full text-left px-5 py-4 transition-colors hover:bg-surface-subtle ${
-          notification.read ? 'bg-surface' : 'bg-accent-subtle/50'
+        className={`group flex w-full min-w-0 items-center gap-3 overflow-hidden px-4 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+          isUnread ? 'bg-accent-subtle/40 hover:bg-accent-subtle/70' : 'bg-surface hover:bg-surface-subtle'
         }`}
       >
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-sm font-semibold leading-5 text-text-primary">
+        <span
+          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+            isUnread ? 'bg-accent-subtle text-accent' : 'bg-surface-muted text-text-muted'
+          }`}
+          aria-hidden="true"
+        >
+          <TypeIcon size={15} />
+        </span>
+
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text-muted">
+              {typeMeta.label}
+            </span>
+            {isUnread ? (
+              <span className="h-2 w-2 shrink-0 rounded-full bg-red-600" aria-hidden="true" />
+            ) : null}
+            <span className="ml-auto shrink-0 text-[11px] text-text-muted tabular-nums">
+              {formatNotificationTime(notification.createdAt)}
+            </span>
+          </span>
+
+          <span
+            className={`mt-1 block min-w-0 max-w-full line-clamp-2 break-words [overflow-wrap:anywhere] text-sm text-text-primary ${
+              isUnread ? 'font-semibold' : 'font-medium'
+            }`}
+          >
             {notification.title || 'Notification'}
-          </p>
-          {!notification.read && (
-            <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
-          )}
-        </div>
-        <p className="text-sm mt-1 leading-5 text-text-secondary">{notification.message}</p>
-        <p className="text-xs mt-2 text-text-muted">{formatNotificationTime(notification.createdAt)}</p>
+          </span>
+
+          <span className="mt-1 block min-w-0 max-w-full line-clamp-2 break-words [overflow-wrap:anywhere] text-xs text-text-secondary">
+            {notification.message || '—'}
+          </span>
+        </span>
+
+        <ChevronRight
+          size={16}
+          className="shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5"
+          aria-hidden="true"
+        />
       </button>
     </div>
   );
@@ -131,10 +202,12 @@ export default function NotificationsPopover() {
   const { user, isAdmin, isSuperAdmin } = useAuth();
   const { lockdownActive } = useLockdown();
   const location = useLocation();
+  const shouldReduce = useReducedMotion();
 
   const [notifications, setNotifications] = useState([]);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tab, setTab] = useState('all');
+  const [selectedNotification, setSelectedNotification] = useState(null);
 
   const bellButtonRef = useRef(null);
   const popoverRef = useRef(null);
@@ -193,7 +266,7 @@ export default function NotificationsPopover() {
     return Number.isNaN(createdAt) ? 0 : createdAt;
   }, [user?.metadata?.creationTime]);
 
-  const loadNotifications = async () => {
+  const loadNotifications = useCallback(async () => {
     if (!user || notificationsDisabled) {
       setNotifications([]);
       return;
@@ -209,12 +282,12 @@ export default function NotificationsPopover() {
         minCreatedAtMs: accountCreatedAtMs,
       });
       setNotifications(rows);
-    } catch (err) {
-      console.error('Failed to load notifications', err);
+    } catch {
+      console.error('Failed to load notifications');
     }
-  };
+  }, [user, notificationsDisabled, isAdmin, isSuperAdmin, accountCreatedAtMs]);
 
-  const ensureAdminExpirationAlerts = async () => {
+  const ensureAdminExpirationAlerts = useCallback(async () => {
     if (!isAdmin || !user?.uid) return;
 
     try {
@@ -266,12 +339,12 @@ export default function NotificationsPopover() {
 
       if (!tasks.length) return;
       await Promise.allSettled(tasks);
-    } catch (err) {
-      console.error('Failed to generate admin expiration alerts', err);
+    } catch {
+      console.error('Failed to generate admin expiration alerts');
     }
-  };
+  }, [isAdmin, user]);
 
-  const ensureMemberSystemAlerts = async () => {
+  const ensureMemberSystemAlerts = useCallback(async () => {
     if (!user?.uid || isAdmin) return;
 
     const normalizedEmail = user.email?.trim().toLowerCase() || null;
@@ -287,7 +360,7 @@ export default function NotificationsPopover() {
     );
 
     await Promise.allSettled(tasks);
-  };
+  }, [isAdmin, user]);
 
   useEffect(() => {
     let disposed = false;
@@ -316,7 +389,18 @@ export default function NotificationsPopover() {
       disposed = true;
       clearInterval(interval);
     };
-  }, [user?.uid, user?.email, isAdmin, isSuperAdmin, notificationsDisabled, accountCreatedAtMs]);
+  }, [
+    user?.uid,
+    user?.email,
+    user,
+    isAdmin,
+    isSuperAdmin,
+    notificationsDisabled,
+    accountCreatedAtMs,
+    ensureAdminExpirationAlerts,
+    ensureMemberSystemAlerts,
+    loadNotifications,
+  ]);
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -345,6 +429,27 @@ export default function NotificationsPopover() {
     };
   }, [popoverOpen]);
 
+  useEffect(() => {
+    if (!selectedNotification) return undefined;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSelectedNotification(null);
+      }
+    };
+
+    document.addEventListener('keydown', handleEscape);
+
+    return () => {
+      document.removeEventListener('keydown', handleEscape);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedNotification]);
+
   const handleNotificationClick = async (notification) => {
     if (notificationsDisabled) return;
     if (!notification.id || notification.read) return;
@@ -355,9 +460,17 @@ export default function NotificationsPopover() {
 
     try {
       await markNotificationAsRead(notification.id);
-    } catch (err) {
-      console.error('Failed to mark notification as read', err);
+    } catch {
+      console.error('Failed to mark notification as read');
       await loadNotifications();
+    }
+  };
+
+  const handleNotificationOpen = (notification) => {
+    setPopoverOpen(false);
+    setSelectedNotification(notification);
+    if (!notification.read) {
+      handleNotificationClick(notification);
     }
   };
 
@@ -373,8 +486,8 @@ export default function NotificationsPopover() {
 
       try {
         await markNotificationAsRead(notification.id);
-      } catch (err) {
-        console.error('Failed to mark dismissed notification as read', err);
+      } catch {
+        console.error('Failed to mark dismissed notification as read');
       }
     }
   };
@@ -399,6 +512,35 @@ export default function NotificationsPopover() {
     await Promise.allSettled(unreadToMark.map((notification) => markNotificationAsRead(notification.id)));
   };
 
+  const closeNotificationDetail = () => setSelectedNotification(null);
+
+  const selectedTypeMeta = selectedNotification
+    ? getNotificationTypeMeta(selectedNotification.type)
+    : null;
+  const SelectedTypeIcon = selectedTypeMeta?.Icon;
+  const selectedAudienceLabel = selectedNotification
+    ? getAudienceLabel(selectedNotification.recipientRole)
+    : null;
+  const selectedIsLocal = selectedNotification
+    ? String(selectedNotification.id || '').startsWith('local-')
+    : false;
+
+  const backdropMotion = shouldReduce
+    ? {}
+    : {
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition: { duration: 0.18, ease: 'easeOut' },
+      };
+
+  const cardMotion = shouldReduce
+    ? {}
+    : {
+        initial: { opacity: 0, y: 12, scale: 0.98 },
+        animate: { opacity: 1, y: 0, scale: 1 },
+        transition: { duration: 0.22, ease: 'easeOut' },
+      };
+
   return (
     <div className="relative">
       <button
@@ -408,17 +550,21 @@ export default function NotificationsPopover() {
         className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-subtle text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
         aria-label={notificationsDisabled ? 'Notifications disabled during lockdown' : 'Open notifications'}
         aria-expanded={popoverOpen}
+        aria-haspopup="dialog"
       >
-        <HiOutlineBell size={22} />
+        <Bell size={20} aria-hidden="true" />
         {!notificationsDisabled && unreadCount > 0 && (
-          <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-surface" />
+          <span
+            className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-surface"
+            aria-hidden="true"
+          />
         )}
       </button>
 
       {popoverOpen && (
         <div
           ref={popoverRef}
-          className="absolute right-0 top-14 z-[220] w-[min(23rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-accent-muted bg-surface shadow-2xl"
+          className="absolute right-0 top-14 z-[220] w-[22rem] sm:w-[24rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-2xl"
           role="region"
           aria-label="Notifications popover"
         >
@@ -428,25 +574,25 @@ export default function NotificationsPopover() {
             </div>
           ) : (
             <>
-              <div className="border-b border-accent-muted bg-accent-subtle px-5 py-4">
+              <div className="border-b border-border-subtle bg-surface-muted/60 px-5 py-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-lg font-semibold text-text-primary">Notifications</p>
                   {popoverNotifications.length > 0 && (
                     <button
                       type="button"
                       onClick={handleClearAll}
-                      className="text-sm font-semibold text-accent hover:underline underline-offset-2"
+                      className="rounded-md text-sm font-semibold text-accent hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       Clear all
                     </button>
                   )}
                 </div>
 
-                <div className="mt-3 inline-flex rounded-full bg-accent-muted p-1">
+                <div className="mt-3 inline-flex rounded-full border border-border-subtle bg-surface-muted p-1">
                   <button
                     type="button"
                     onClick={() => setTab('all')}
-                    className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all ${
+                    className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       tab === 'all'
                         ? 'bg-surface text-accent shadow-xs'
                         : 'text-text-secondary hover:text-text-primary'
@@ -457,7 +603,7 @@ export default function NotificationsPopover() {
                   <button
                     type="button"
                     onClick={() => setTab('unread')}
-                    className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all ${
+                    className={`rounded-full px-4 py-1.5 text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       tab === 'unread'
                         ? 'bg-surface text-accent shadow-xs'
                         : 'text-text-secondary hover:text-text-primary'
@@ -473,12 +619,12 @@ export default function NotificationsPopover() {
                   {tab === 'unread' ? 'No unread notifications.' : 'No notifications yet.'}
                 </div>
               ) : (
-                <div className="notifications-list max-h-[24rem] overflow-y-auto divide-y divide-border-subtle">
+                <div className="max-h-[26rem] overflow-y-auto overflow-x-hidden divide-y divide-border-subtle">
                   {popoverNotifications.map((notification) => (
                     <SwipeableNotificationRow
                       key={notification.id}
                       notification={notification}
-                      onOpen={handleNotificationClick}
+                      onOpen={handleNotificationOpen}
                       onDismiss={handleDismissNotification}
                     />
                   ))}
@@ -488,6 +634,80 @@ export default function NotificationsPopover() {
           )}
         </div>
       )}
+
+      {selectedNotification && typeof document !== 'undefined'
+        ? createPortal(
+            <Motion.div
+              className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+              onClick={closeNotificationDetail}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="notification-detail-title"
+              {...backdropMotion}
+            >
+              <Motion.div
+                className="my-auto w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden rounded-2xl bg-surface border border-border-subtle shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+                {...cardMotion}
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-border-subtle bg-surface-muted/50 px-5 py-4 sm:px-6">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-subtle px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+                        {SelectedTypeIcon ? <SelectedTypeIcon size={12} aria-hidden="true" /> : null}
+                        {selectedTypeMeta?.label}
+                      </span>
+                      {selectedAudienceLabel ? (
+                        <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">
+                          {selectedAudienceLabel}
+                        </span>
+                      ) : null}
+                      {selectedIsLocal ? (
+                        <span className="inline-flex items-center rounded-full border border-amber-500/25 bg-[rgba(245,158,11,0.14)] px-2.5 py-0.5 text-[11px] font-semibold text-amber-500">
+                          Local only
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-text-muted tabular-nums">
+                      {formatNotificationTime(selectedNotification.createdAt)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close notification"
+                    onClick={closeNotificationDetail}
+                    className="shrink-0 rounded-lg p-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="overflow-y-auto p-5 sm:p-6 space-y-3 min-w-0">
+                  <h3
+                    id="notification-detail-title"
+                    className="text-lg font-bold text-text-primary min-w-0 break-words [overflow-wrap:anywhere]"
+                  >
+                    {selectedNotification.title || 'Notification'}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-text-secondary min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                    {selectedNotification.message || '—'}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end border-t border-border-subtle bg-surface-muted/50 px-5 py-4 sm:px-6">
+                  <button
+                    type="button"
+                    onClick={closeNotificationDetail}
+                    className="inline-flex items-center justify-center rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-600/20 transition-colors hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                  >
+                    Close
+                  </button>
+                </div>
+              </Motion.div>
+            </Motion.div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

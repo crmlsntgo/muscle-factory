@@ -950,14 +950,14 @@ export default function AdminControlPage() {
                   </div>
                 </form>
 
-                <div className="lg:col-span-5">
-                  <div className="rounded-2xl border border-border-subtle bg-surface-muted/50 p-4 space-y-3 h-full">
+                <div className="lg:col-span-5 min-w-0">
+                  <div className="rounded-2xl border border-border-subtle bg-surface-muted/50 p-4 space-y-3 h-full min-w-0">
                     <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
                       <Bell size={14} className="text-accent" aria-hidden="true" />
                       Live Bell Preview
                     </div>
 
-                    <div className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm space-y-2.5">
+                    <div className="rounded-xl border border-border-subtle bg-surface p-4 shadow-sm space-y-2.5 min-w-0 overflow-hidden">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-subtle px-2.5 py-0.5 text-[11px] font-semibold text-accent">
                           <PreviewIcon size={12} aria-hidden="true" />
@@ -968,14 +968,14 @@ export default function AdminControlPage() {
                         </span>
                       </div>
                       <p
-                        className={`text-sm font-bold ${
+                        className={`text-sm font-bold min-w-0 max-w-full break-words [overflow-wrap:anywhere] ${
                           broadcastForm.title.trim() ? 'text-text-primary' : 'text-text-muted'
                         }`}
                       >
                         {previewTitle}
                       </p>
                       <p
-                        className={`text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                        className={`text-xs leading-relaxed min-w-0 max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                           broadcastForm.message.trim() ? 'text-text-secondary' : 'text-text-muted'
                         }`}
                       >
@@ -1035,7 +1035,7 @@ export default function AdminControlPage() {
                     return (
                       <li
                         key={item.id}
-                        className="rounded-xl border border-border-subtle bg-surface-muted/50 p-4 space-y-2.5"
+                        className="rounded-xl border border-border-subtle bg-surface-muted/50 p-4 space-y-2.5 min-w-0"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1071,11 +1071,11 @@ export default function AdminControlPage() {
                           </div>
                         </div>
 
-                        <div>
-                          <p className="text-sm font-bold text-text-primary break-words">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-text-primary min-w-0 break-words [overflow-wrap:anywhere]">
                             {item.title || 'Untitled broadcast'}
                           </p>
-                          <p className="mt-1 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap break-words line-clamp-4">
+                          <p className="mt-1 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap min-w-0 break-words [overflow-wrap:anywhere] line-clamp-4">
                             {item.message || '—'}
                           </p>
                         </div>
