@@ -123,7 +123,7 @@ const formatDaysLeft = (daysLeft, fallbackDate) => {
   if (daysLeft == null) return `on ${fallbackDate}`;
   if (daysLeft === 0) return 'today';
   if (daysLeft > 0) return `in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (${fallbackDate})`;
-  return `on ${fallbackDate}`;
+  return `expired on ${formatDisplayDate(fallbackDate)}`;
 };
 
 const getBillingProgress = (record) => {
@@ -790,6 +790,7 @@ export default function MembershipPage() {
       }
 
       const daysLeft = getLocalDaysDiff(form.expirationDate);
+      const isExpired = daysLeft != null && daysLeft < 0;
       const expiryText = formatDaysLeft(daysLeft, form.expirationDate || 'soon');
 
       await createNotification({
@@ -797,7 +798,9 @@ export default function MembershipPage() {
         recipientRole: 'member',
         type: 'manual-member-alert',
         title: 'Membership Alert',
-        message: `Hi ${memberName}, this is a reminder that your membership expires ${expiryText}. Please contact the gym for renewal options.`,
+        message: isExpired
+          ? `Hi ${memberName}, this is a reminder that your membership ${expiryText}. Please contact the gym for renewal options.`
+          : `Hi ${memberName}, this is a reminder that your membership expires ${expiryText}. Please contact the gym for renewal options.`,
         metadata: {
           membershipId: editingId,
           memberName,
@@ -1785,7 +1788,7 @@ export default function MembershipPage() {
                     id="membership-client"
                     value={form.clientId}
                     onChange={(e) => handleClientChange(e.target.value)}
-                    className={`${inputClass} ${formErrors.clientId ? 'border-danger focus:ring-danger' : ''}`}
+                    className={`${inputClass} pr-9 truncate ${formErrors.clientId ? 'border-danger focus:ring-danger' : ''}`}
                     required={!editingId}
                     aria-invalid={!!formErrors.clientId}
                     aria-describedby={formErrors.clientId ? 'membership-client-error' : undefined}
@@ -1798,7 +1801,7 @@ export default function MembershipPage() {
                     ) : null}
                     {clients.map((client) => (
                       <option key={client.id} value={client.id} className="bg-surface text-text-primary">
-                        {client.name} {client.email ? `(${client.email})` : ''}
+                        {formatOwnerDisplayName(client.name)} {client.email ? `(${client.email})` : ''}
                       </option>
                     ))}
                   </select>
@@ -1858,9 +1861,11 @@ export default function MembershipPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="membership-start" className="block text-sm text-text-secondary mb-1">
-                    Subscription Start Date <span className="text-danger" aria-hidden="true">*</span>
-                  </label>
+                  <div className="min-h-[26px] flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="membership-start" className="block text-sm text-text-secondary whitespace-nowrap">
+                      Start Date <span className="text-danger" aria-hidden="true">*</span>
+                    </label>
+                  </div>
                   <div className="relative">
                     <input
                       ref={startDateRef}
@@ -1882,18 +1887,19 @@ export default function MembershipPage() {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label htmlFor="membership-expiration" className="block text-sm text-text-secondary">
-                      Subscription Expiration Date <span className="text-danger" aria-hidden="true">*</span>
+                  <div className="min-h-[26px] flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="membership-expiration" className="block text-sm text-text-secondary whitespace-nowrap">
+                      Expiration Date <span className="text-danger" aria-hidden="true">*</span>
                     </label>
                     {parseLocalDate(form.startDate) ? (
                       <button
                         type="button"
                         onClick={() => handleChange('expirationDate', addPlanDuration(form.startDate, form.membershipType))}
-                        className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                        aria-label="Auto-fill expiration date"
+                        className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
                       >
                         <Sparkles size={11} aria-hidden="true" />
-                        Auto-fill {form.membershipType === 'Yearly' ? '+1 year' : '+1 month'}
+                        {form.membershipType === 'Yearly' ? '+1 yr' : '+1 mo'}
                       </button>
                     ) : null}
                   </div>
