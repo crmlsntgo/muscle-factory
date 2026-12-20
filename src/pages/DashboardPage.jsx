@@ -1,34 +1,46 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { motion as Motion, useReducedMotion } from 'motion/react';
-import { ArrowRight } from 'lucide-react';
+import {
+  Activity,
+  Apple,
+  ArrowRight,
+  Beef,
+  Calculator,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Flame,
+  Plus,
+  RefreshCw,
+  Scale,
+  Target,
+  UserPlus,
+  UtensilsCrossed,
+  Zap,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useCalculations } from '../hooks/useCalculations';
 import { useTheme } from '../context/useTheme';
 import {
+  getCalculations,
   getClient,
   getClients,
+  getFoodLogs,
   getGymLogs,
   getMemberships,
   getNutritionLogs,
+  getProgressEntries,
   getUserClient,
+  getUserGoal,
 } from '../services/firestoreService';
 import { formatNumber } from '../utils/formatters';
 import { GOAL_PRESETS } from '../utils/constants';
 import { OBSERVABILITY_SETTINGS } from '../utils/observabilitySettings';
 import { isMembershipExpiringSoon } from '../utils/membership';
-import { FaUserPlus } from 'react-icons/fa';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import {
-  HiOutlineClipboardList,
-  HiOutlineFire,
-  HiOutlineLightningBolt,
-  HiOutlinePlus,
-  HiOutlineScale,
-  HiOutlineTrendingUp,
-} from 'react-icons/hi';
 
 const DASHBOARD_DEFAULT_INPUTS = {
   weight: 70,
@@ -41,6 +53,13 @@ const DASHBOARD_DEFAULT_INPUTS = {
   goal: 'maintain',
 };
 
+const MEMBER_QUICK_LINKS = [
+  { label: 'Log Food', to: '/food-log', icon: UtensilsCrossed },
+  { label: 'Log Weight', to: '/progress', icon: Scale },
+  { label: 'Nutrition Log', to: '/nutrition', icon: Apple },
+  { label: 'Calculator', to: '/calculator', icon: Calculator },
+];
+
 const parseLogDate = (value) => {
   if (!value || typeof value !== 'string') return null;
 
@@ -52,20 +71,48 @@ const parseLogDate = (value) => {
   return parsed;
 };
 
+const getLocalTodayYmd = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const toSafeNumber = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const clampPercent = (value) => Math.max(0, Math.min(100, value));
+
+const formatShortYmd = (value) => {
+  const parsed = parseLogDate(value);
+  if (!parsed) return '—';
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const formatTimestampDate = (value) => {
+  if (!value) return '';
+  const date = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
 function StatCard({ icon, label, value, sub, prominent = false }) {
   const IconComponent = icon;
   return (
     <div
-      className={`bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm transition-colors ${
+      className={`min-w-0 bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm transition-colors tabular-nums ${
         prominent ? 'border-t-2 border-accent pt-[18px]' : ''
       }`}
     >
-      <div className="flex items-center gap-3 mb-2">
-        <IconComponent className="text-2xl text-accent" />
-        <span className="text-text-muted text-sm">{label}</span>
+      <div className="flex items-center gap-3 mb-2 min-w-0">
+        <IconComponent className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
+        <span className="text-text-muted text-sm truncate">{label}</span>
       </div>
-      <p className="text-2xl font-bold tabular-nums text-text-primary">{value}</p>
-      {sub && <p className="text-xs text-text-muted mt-1 tabular-nums">{sub}</p>}
+      <p className="text-2xl font-bold tabular-nums text-text-primary truncate">{value}</p>
+      {sub && <p className="text-xs text-text-muted mt-1 tabular-nums break-words">{sub}</p>}
     </div>
   );
 }
@@ -76,7 +123,15 @@ export default function DashboardPage() {
   const { activeUserId, activeUserData } = useActiveUser();
   const { inputs, results, setAllInputs } = useCalculations({ persist: false, cacheKey: null });
   const [client, setClient] = useState(null);
+  const [hasGoal, setHasGoal] = useState(false);
+  const [targetsUpdatedAt, setTargetsUpdatedAt] = useState('');
   const [loadingData, setLoadingData] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [dataError, setDataError] = useState(false);
+  const [todayFoodLogs, setTodayFoodLogs] = useState([]);
+  const [progressEntries, setProgressEntries] = useState([]);
+  const [nutritionLogs, setNutritionLogs] = useState([]);
+  const mountedRef = useRef(true);
   const welcomeShownRef = useRef(false);
   const [quickStats, setQuickStats] = useState({
     loading: false,
@@ -95,49 +150,105 @@ export default function DashboardPage() {
   });
 
   const currentUserId = activeUserId || user?.uid;
-  const isClientView = activeUserId && activeUserId !== user?.uid;
+  const isClientView = Boolean(activeUserId && activeUserId !== user?.uid);
+  const localToday = getLocalTodayYmd();
 
-  const fetchData = async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
     if (!currentUserId) return;
 
-    setLoadingData(true);
-    setClient(null);
-
-    if (isClientView) {
-      // Clear previous account metrics while loading client-specific records.
-      setAllInputs(DASHBOARD_DEFAULT_INPUTS);
+    if (silent) {
+      setRefreshing(true);
+    } else {
+      setLoadingData(true);
+      setClient(null);
+      if (isClientView) {
+        setAllInputs(DASHBOARD_DEFAULT_INPUTS);
+      }
     }
 
+    setDataError(false);
+
     try {
-      const clientData = await (isClientView ? getClient(currentUserId) : getUserClient(currentUserId));
+      const [clientResult, goalResult, calculationsResult, foodResult, progressResult, nutritionResult] =
+        await Promise.allSettled([
+          isClientView ? getClient(currentUserId) : getUserClient(currentUserId),
+          getUserGoal(currentUserId),
+          getCalculations(currentUserId, 5),
+          getFoodLogs(currentUserId, localToday),
+          getProgressEntries(currentUserId, 14),
+          getNutritionLogs(currentUserId, 7),
+        ]);
+
+      if (!mountedRef.current) return;
+
+      const clientData = clientResult.status === 'fulfilled' ? clientResult.value : null;
+      const goalData = goalResult.status === 'fulfilled' ? goalResult.value : null;
+      const calculationRows =
+        calculationsResult.status === 'fulfilled' && Array.isArray(calculationsResult.value)
+          ? calculationsResult.value
+          : [];
+      const latestCalculation = calculationRows[0] || null;
 
       setClient(clientData);
 
-      // Sync client data into dashboard metric inputs.
-      if (clientData) {
-        setAllInputs({
-          ...DASHBOARD_DEFAULT_INPUTS,
-          weight: clientData.weight?.value ?? DASHBOARD_DEFAULT_INPUTS.weight,
-          weightUnit: clientData.weight?.unit ?? DASHBOARD_DEFAULT_INPUTS.weightUnit,
-          height: clientData.height?.value ?? DASHBOARD_DEFAULT_INPUTS.height,
-          heightUnit: clientData.height?.unit ?? DASHBOARD_DEFAULT_INPUTS.heightUnit,
-          age: clientData.age ?? DASHBOARD_DEFAULT_INPUTS.age,
-          gender: clientData.gender ?? DASHBOARD_DEFAULT_INPUTS.gender,
-          activityLevel: clientData.activityLevel ?? DASHBOARD_DEFAULT_INPUTS.activityLevel,
-          goal: clientData.goal ?? DASHBOARD_DEFAULT_INPUTS.goal,
-        });
+      setAllInputs({
+        ...DASHBOARD_DEFAULT_INPUTS,
+        weight: clientData?.weight?.value ?? DASHBOARD_DEFAULT_INPUTS.weight,
+        weightUnit: clientData?.weight?.unit ?? DASHBOARD_DEFAULT_INPUTS.weightUnit,
+        height: clientData?.height?.value ?? DASHBOARD_DEFAULT_INPUTS.height,
+        heightUnit: clientData?.height?.unit ?? DASHBOARD_DEFAULT_INPUTS.heightUnit,
+        age: clientData?.age ?? DASHBOARD_DEFAULT_INPUTS.age,
+        gender: clientData?.gender ?? DASHBOARD_DEFAULT_INPUTS.gender,
+        activityLevel: clientData?.activityLevel ?? DASHBOARD_DEFAULT_INPUTS.activityLevel,
+        goal: goalData?.goalType ?? clientData?.goal ?? DASHBOARD_DEFAULT_INPUTS.goal,
+      });
+
+      const hasStoredGoal = Boolean(goalData && Number(goalData.targetCalories) > 0);
+      const hasStoredCalculation = Boolean(
+        latestCalculation && Number.isFinite(Number(latestCalculation.calories))
+      );
+      setHasGoal(hasStoredGoal || hasStoredCalculation);
+      setTargetsUpdatedAt(
+        formatTimestampDate(latestCalculation?.createdAt || goalData?.startDate || clientData?.updatedAt)
+      );
+
+      setTodayFoodLogs(foodResult.status === 'fulfilled' && Array.isArray(foodResult.value) ? foodResult.value : []);
+      setProgressEntries(
+        progressResult.status === 'fulfilled' && Array.isArray(progressResult.value) ? progressResult.value : []
+      );
+      setNutritionLogs(
+        nutritionResult.status === 'fulfilled' && Array.isArray(nutritionResult.value) ? nutritionResult.value : []
+      );
+
+      if (
+        [clientResult, goalResult, calculationsResult, foodResult, progressResult, nutritionResult].some(
+          (r) => r.status === 'rejected'
+        )
+      ) {
+        console.error('Dashboard data partially failed to load');
       }
-    } catch (err) {
-      console.error('Dashboard fetch error', err);
+    } catch {
+      console.error('Failed to load dashboard data');
+      if (mountedRef.current) setDataError(true);
     } finally {
-      setLoadingData(false);
+      if (mountedRef.current) {
+        setLoadingData(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [currentUserId, isClientView, localToday, setAllInputs]);
 
   useEffect(() => {
     if (!currentUserId) return;
     fetchData();
-  }, [currentUserId, isClientView]);
+  }, [currentUserId, isClientView, fetchData]);
 
   useEffect(() => {
     if (!isAdmin || !user?.uid) {
@@ -290,8 +401,8 @@ export default function DashboardPage() {
             trackedClients: clients.length,
           });
         }
-      } catch (err) {
-        console.error('Dashboard quick actions metrics error', err);
+      } catch {
+        console.error('Dashboard quick actions metrics error');
         if (!cancelled) {
           setQuickStats((prev) => ({ ...prev, loading: false }));
         }
@@ -341,7 +452,7 @@ export default function DashboardPage() {
       description: 'Open attendance logging and create a new member entry.',
       tooltip: 'Create a new gym attendance log.',
       to: '/gym-logs',
-      icon: HiOutlinePlus,
+      icon: ClipboardList,
       adminOnly: true,
       badge: null,
     },
@@ -355,7 +466,7 @@ export default function DashboardPage() {
           : 'Open gym logs and review pending approvals.',
       tooltip: 'Review and approve pending gym logs.',
       to: '/gym-logs',
-      icon: HiOutlineClipboardList,
+      icon: ClipboardList,
       adminOnly: true,
       badge: isAdmin ? (quickStats.loading ? '...' : `${quickStats.pendingApprovals}`) : null,
     },
@@ -364,7 +475,7 @@ export default function DashboardPage() {
       description: 'Create and manage member profiles for coaching.',
       tooltip: 'Open member management.',
       to: '/client',
-      icon: FaUserPlus,
+      icon: UserPlus,
       adminOnly: true,
       badge: null,
     },
@@ -382,7 +493,7 @@ export default function DashboardPage() {
         isAdmin && quickStats.expiringMemberships > 0
           ? { highlightExpiringMemberships: true }
           : null,
-      icon: HiOutlineFire,
+      icon: Flame,
       adminOnly: true,
       badge: isAdmin && quickStats.expiringMemberships > 0 ? `${quickStats.expiringMemberships}` : null,
     },
@@ -396,18 +507,99 @@ export default function DashboardPage() {
 
   const macroColors =
     theme === 'dark'
-      ? { protein: '#ef4444', carbs: '#e2e8f0', fats: '#f59e0b' }
-      : { protein: '#dc2626', carbs: '#1e293b', fats: '#d97706' };
+      ? { protein: '#ef4444', carbs: '#818cf8', fats: '#f59e0b' }
+      : { protein: '#dc2626', carbs: '#4f46e5', fats: '#d97706' };
   const chartColors = [macroColors.protein, macroColors.carbs, macroColors.fats];
 
   const tooltipCard =
     theme === 'dark'
-      ? { backgroundColor: '#09090d', border: 'none', borderRadius: 8 }
-      : { backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8 };
+      ? {
+          backgroundColor: '#14141b',
+          border: '1px solid rgba(255, 255, 255, 0.16)',
+          borderRadius: 8,
+          color: '#f8fafc',
+        }
+      : {
+          backgroundColor: '#ffffff',
+          border: '1px solid #cbd5e1',
+          borderRadius: 8,
+          color: '#0f172a',
+        };
   const tooltipText = theme === 'dark' ? '#f8fafc' : '#0f172a';
 
-  const totalMacroKcal =
-    results.macros.protein * 4 + results.macros.carbs * 4 + results.macros.fats * 9;
+  const macroCalories = {
+    protein: results.macros.protein * 4,
+    carbs: results.macros.carbs * 4,
+    fats: results.macros.fats * 9,
+  };
+  const macroSum = macroCalories.protein + macroCalories.carbs + macroCalories.fats;
+  const macroRoundingDiff = Math.round(macroSum - results.calories);
+
+  const goalPreset = GOAL_PRESETS[inputs.goal] ?? GOAL_PRESETS.maintain;
+  const goalAdjustmentLabel =
+    goalPreset.calorieAdjust > 0
+      ? `+${goalPreset.calorieAdjust} surplus`
+      : goalPreset.calorieAdjust < 0
+        ? `${goalPreset.calorieAdjust} deficit`
+        : 'maintenance';
+
+  const latestWeightKg = (() => {
+    const sortedProgress = [...progressEntries].sort((a, b) =>
+      String(a.date || '').localeCompare(String(b.date || ''))
+    );
+    for (let i = sortedProgress.length - 1; i >= 0; i -= 1) {
+      const weight = toSafeNumber(sortedProgress[i].weight);
+      if (weight > 0) return weight;
+    }
+    const profileWeight = toSafeNumber(client?.weight?.value);
+    if (profileWeight > 0) {
+      return client?.weight?.unit === 'lb' ? profileWeight * 0.453592 : profileWeight;
+    }
+    return null;
+  })();
+
+  const proteinSecondary =
+    latestWeightKg != null
+      ? `${(results.macros.protein / latestWeightKg).toFixed(1)} g/kg body weight`
+      : `${results.macros.carbs}g carbs · ${results.macros.fats}g fats`;
+
+  const todayIntake = todayFoodLogs.reduce(
+    (acc, entry) => ({
+      calories: acc.calories + toSafeNumber(entry.calories),
+      protein: acc.protein + toSafeNumber(entry.protein),
+      carbs: acc.carbs + toSafeNumber(entry.carbs),
+      fats: acc.fats + toSafeNumber(entry.fats),
+    }),
+    { calories: 0, protein: 0, carbs: 0, fats: 0 }
+  );
+  const intakeRemaining = results.calories - todayIntake.calories;
+  const intakeProgressPct =
+    results.calories > 0 ? clampPercent((todayIntake.calories / results.calories) * 100) : 0;
+
+  const sortedProgressEntries = [...progressEntries].sort((a, b) =>
+    String(a.date || '').localeCompare(String(b.date || ''))
+  );
+  const latestProgress = sortedProgressEntries[sortedProgressEntries.length - 1] || null;
+  const previousProgress = sortedProgressEntries[sortedProgressEntries.length - 2] || null;
+  const latestWeight = latestProgress ? toSafeNumber(latestProgress.weight) : 0;
+  const weightUnit = latestProgress?.unit || 'kg';
+  const weightDelta =
+    latestProgress && previousProgress
+      ? latestWeight - toSafeNumber(previousProgress.weight)
+      : null;
+  const sparklineEntries = sortedProgressEntries
+    .filter((entry) => toSafeNumber(entry.weight) > 0)
+    .slice(-7);
+
+  const sortedNutritionLogs = [...nutritionLogs].sort((a, b) =>
+    String(b.date || '').localeCompare(String(a.date || '')) ||
+    (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+  );
+  const latestNutritionLog = sortedNutritionLogs[0] || null;
+  const latestNutritionStatus = latestNutritionLog
+    ? latestNutritionLog.reviewStatus ||
+      (latestNutritionLog.approved === true ? 'approved' : 'pending')
+    : null;
 
   const shouldReduce = useReducedMotion();
   const fadeIn = (delay = 0) =>
@@ -422,7 +614,7 @@ export default function DashboardPage() {
   if (loadingData) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-red-600" />
+        <div className="animate-spin rounded-full h-10 w-10 border-2 border-accent border-t-transparent" />
       </div>
     );
   }
@@ -431,25 +623,61 @@ export default function DashboardPage() {
     <div className="space-y-8">
       {/* Greeting */}
       <Motion.div {...fadeIn(0)}>
-        <div>
-          <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-            {isAdmin ? 'ADMIN OVERVIEW' : 'MEMBER OVERVIEW'}
-          </p>
-          <div className="mt-1 flex items-baseline gap-3 flex-wrap">
-            <h1 className="text-2xl font-bold text-text-primary">Welcome back, {displayName}</h1>
-            {!showClientEmptyState ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-subtle px-3 py-1 text-xs font-medium text-accent">
-                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-                Goal: <span className="font-semibold capitalize">{GOAL_PRESETS[inputs.goal]?.label ?? inputs.goal}</span>
-              </span>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              {isAdmin ? 'ADMIN OVERVIEW' : 'MEMBER OVERVIEW'}
+            </p>
+            <div className="mt-1 flex items-baseline gap-3 flex-wrap">
+              <h1 className="text-2xl font-bold text-text-primary truncate">Welcome back, {displayName}</h1>
+              {!showClientEmptyState ? (
+                <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent-subtle px-3 py-1 text-xs font-medium text-accent">
+                  Goal: <span className="font-semibold capitalize">{goalPreset.label ?? inputs.goal}</span>
+                </span>
+              ) : null}
+            </div>
+            {showClientEmptyState ? (
+              <p className="text-text-secondary text-sm mt-1">No tracking data has been recorded for this client yet.</p>
+            ) : targetsUpdatedAt ? (
+              <p className="text-text-muted text-xs mt-1 tabular-nums">Targets updated {targetsUpdatedAt}</p>
             ) : null}
           </div>
-          {showClientEmptyState ? (
-            <p className="text-text-secondary text-sm mt-1">No tracking data has been recorded for this client yet.</p>
-          ) : null}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fetchData({ silent: true })}
+              disabled={refreshing}
+              aria-label="Refresh dashboard data"
+              title="Refresh dashboard data"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            </button>
+            <Link
+              to="/calculator"
+              className="inline-flex items-center gap-2 rounded-xl border border-border-default bg-surface px-3.5 py-2.5 text-sm font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+            >
+              <Calculator size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">Recalculate</span>
+            </Link>
+          </div>
         </div>
       </Motion.div>
+
+      {dataError ? (
+        <div className="rounded-xl border border-red-500/30 bg-accent-subtle px-4 py-3 text-xs font-medium text-accent flex flex-wrap items-center justify-between gap-2">
+          <span>Some dashboard data could not be refreshed. Showing the last available values.</span>
+          <button
+            type="button"
+            onClick={() => fetchData({ silent: true })}
+            className="rounded-lg border border-border-default bg-surface px-2.5 py-1 font-semibold text-text-primary hover:border-accent hover:text-accent"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {isAdmin && (
         <Motion.div {...fadeIn(0.05)}>
@@ -626,96 +854,385 @@ export default function DashboardPage() {
         </Motion.div>
       )}
 
-      {!showClientEmptyState && (
+      {!showClientEmptyState && !hasGoal && (
         <Motion.div {...fadeIn(0.2)}>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard icon={HiOutlineFire} label="BMR" value={formatNumber(results.bmr)} sub="kcal / day at rest" />
-            <StatCard icon={HiOutlineLightningBolt} label="TDEE" value={formatNumber(results.tdee)} sub="kcal / day total" />
-            <StatCard icon={HiOutlineScale} label="Daily Target" value={formatNumber(results.calories)} sub={`${results.surplus >= 0 ? '+' : ''}${results.surplus} kcal`} prominent />
-            <StatCard icon={HiOutlineTrendingUp} label="Protein" value={`${results.macros.protein}g`} sub={`${results.macros.carbs}g carbs · ${results.macros.fats}g fats`} />
+          <div className="bg-surface rounded-2xl border border-border-subtle p-6 sm:p-8 shadow-sm">
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-subtle text-accent mb-3">
+                  <Target size={20} aria-hidden="true" />
+                </span>
+                <h2 className="text-lg font-bold text-text-primary">Set up your daily targets</h2>
+                <p className="mt-1 text-sm text-text-secondary max-w-xl">
+                  Save your body stats and goal in the Calculator to unlock your calorie target, macro split, and daily intake tracking.
+                </p>
+              </div>
+              <Link
+                to="/calculator"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-600/20 transition-colors hover:bg-red-500"
+              >
+                <Calculator size={15} aria-hidden="true" />
+                Open Calculator
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </Motion.div>
       )}
 
-      {!showClientEmptyState && (
-        <Motion.div {...fadeIn(0.25)}>
-          <div className="grid md:grid-cols-2 lg:grid-cols-[0.95fr_1.05fr] gap-5">
-            <div className="min-w-0 bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-text-primary mb-4">Macro Split</h2>
-              <div className="relative h-64 min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={macroData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius="64%"
-                      outerRadius="86%"
-                      paddingAngle={3}
-                      cornerRadius={6}
-                      stroke="none"
-                      dataKey="value"
-                    >
-                      {macroData.map((_, i) => (
-                        <Cell key={i} fill={chartColors[i]} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(v) => `${v}g`}
-                      contentStyle={tooltipCard}
-                      itemStyle={{ color: tooltipText }}
-                      labelStyle={{ color: tooltipText }}
+      {!showClientEmptyState && hasGoal && (
+        <>
+          <Motion.div {...fadeIn(0.2)}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard icon={Flame} label="BMR" value={formatNumber(results.bmr)} sub="kcal / day at rest" />
+              <StatCard icon={Zap} label="TDEE" value={formatNumber(results.tdee)} sub="kcal / day total" />
+              <StatCard
+                icon={Target}
+                label="Daily Target"
+                value={formatNumber(results.calories)}
+                sub={`kcal / day · ${goalAdjustmentLabel}`}
+                prominent
+              />
+              <StatCard
+                icon={Beef}
+                label="Protein"
+                value={`${results.macros.protein}g`}
+                sub={proteinSecondary}
+              />
+            </div>
+          </Motion.div>
+
+          {/* Today & Progress Strip */}
+          <Motion.div {...fadeIn(0.22)}>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+              {/* Today's Intake */}
+              <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
+                      <UtensilsCrossed size={15} className="text-accent shrink-0" aria-hidden="true" />
+                      Today&apos;s Intake
+                    </h2>
+                    <p className="text-[11px] text-text-muted tabular-nums mt-0.5">{formatShortYmd(localToday)}</p>
+                  </div>
+                  <span className="shrink-0 inline-flex items-center rounded-full border border-border-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-text-secondary tabular-nums">
+                    {todayFoodLogs.length} {todayFoodLogs.length === 1 ? 'meal' : 'meals'}
+                  </span>
+                </div>
+
+                <div className="mt-4">
+                  <p className="text-xl font-black tabular-nums text-text-primary">
+                    {formatNumber(todayIntake.calories)}
+                    <span className="text-sm font-semibold text-text-muted"> / {formatNumber(results.calories)} kcal</span>
+                  </p>
+                  <p className={`mt-0.5 text-xs font-medium tabular-nums ${intakeRemaining < 0 ? 'text-danger' : 'text-text-muted'}`}>
+                    {intakeRemaining < 0
+                      ? `${formatNumber(Math.abs(intakeRemaining))} kcal over`
+                      : `${formatNumber(intakeRemaining)} kcal remaining`}
+                  </p>
+                  <div className="mt-2.5 h-2.5 rounded-full overflow-hidden bg-surface-muted">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${intakeRemaining < 0 ? 'bg-red-600' : 'bg-accent'}`}
+                      style={{ width: `${intakeProgressPct}%` }}
                     />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <p className="text-2xl font-black tabular-nums text-text-primary">{formatNumber(results.calories)}</p>
-                  <p className="text-xs text-text-muted tabular-nums">kcal / day</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-3 gap-2.5">
+                  {[
+                    { label: 'Protein', logged: todayIntake.protein, target: results.macros.protein, color: macroColors.protein },
+                    { label: 'Carbs', logged: todayIntake.carbs, target: results.macros.carbs, color: macroColors.carbs },
+                    { label: 'Fats', logged: todayIntake.fats, target: results.macros.fats, color: macroColors.fats },
+                  ].map((macro) => {
+                    const pct = macro.target > 0 ? clampPercent((macro.logged / macro.target) * 100) : 0;
+                    return (
+                      <div key={macro.label} className="min-w-0">
+                        <p className="text-[11px] font-semibold text-text-secondary truncate">{macro.label}</p>
+                        <p className="text-xs font-bold text-text-primary tabular-nums truncate">
+                          {formatNumber(macro.logged)}<span className="font-medium text-text-muted">/{formatNumber(macro.target)}g</span>
+                        </p>
+                        <div className="mt-1 h-1.5 rounded-full overflow-hidden bg-surface-muted">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{ width: `${pct}%`, backgroundColor: macro.color }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-auto pt-4 flex items-center justify-between gap-2">
+                  {todayFoodLogs.length === 0 ? (
+                    <p className="text-[11px] text-text-muted">No meals logged today yet</p>
+                  ) : (
+                    <span className="text-[11px] text-text-muted">Synced from Food Log</span>
+                  )}
+                  <Link
+                    to="/food-log"
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    <Plus size={13} aria-hidden="true" />
+                    Log Food
+                  </Link>
                 </div>
               </div>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-6 text-xs text-text-muted">
-                {macroData.map((entry, i) => (
-                  <div key={entry.name} className="flex items-center gap-1.5 tabular-nums">
-                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: chartColors[i] }} aria-hidden="true" />
-                    <span>{entry.name}</span>
-                    <span>{entry.value}g</span>
-                  </div>
-                ))}
-              </div>
-            </div>
 
-            <div className="min-w-0 bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-text-primary mb-4">Calorie Breakdown</h2>
-              <div className="space-y-5">
-                {[
-                  { label: 'Protein', grams: results.macros.protein, cal: results.macros.protein * 4, key: 'protein' },
-                  { label: 'Carbs', grams: results.macros.carbs, cal: results.macros.carbs * 4, key: 'carbs' },
-                  { label: 'Fats', grams: results.macros.fats, cal: results.macros.fats * 9, key: 'fats' },
-                ].map((m) => {
-                  const pct = results.calories > 0 ? Math.round((m.cal / results.calories) * 100) : 0;
-                  return (
-                    <div key={m.label}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="text-text-secondary">{m.label}</span>
-                        <span className="text-text-muted tabular-nums">{m.grams}g · {formatNumber(m.cal)} kcal ({pct}%)</span>
-                      </div>
-                      <div className="h-2.5 rounded-full overflow-hidden bg-surface-muted">
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${pct}%`, backgroundColor: macroColors[m.key] }}
-                        />
-                      </div>
+              {/* Weight Progress */}
+              <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
+                      <Scale size={15} className="text-accent shrink-0" aria-hidden="true" />
+                      Weight Progress
+                    </h2>
+                    <p className="text-[11px] text-text-muted tabular-nums mt-0.5">
+                      {latestProgress ? `Last logged ${formatShortYmd(latestProgress.date)}` : 'No weigh-ins yet'}
+                    </p>
+                  </div>
+                  {weightDelta != null ? (
+                    <span
+                      className={`shrink-0 inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        Math.abs(weightDelta) < 0.05
+                          ? 'border-border-subtle bg-surface-muted text-text-secondary'
+                          : weightDelta > 0
+                            ? 'border-amber-500/30 bg-[rgba(245,158,11,0.12)] text-amber-500'
+                            : 'border-emerald-500/30 bg-[rgba(16,185,129,0.12)] text-emerald-500'
+                      }`}
+                    >
+                      {Math.abs(weightDelta) < 0.05
+                        ? 'No change'
+                        : `${weightDelta > 0 ? '+' : '−'}${Math.abs(weightDelta).toFixed(1)} ${weightUnit}`}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="mt-4">
+                  {latestProgress && latestWeight > 0 ? (
+                    <p className="text-2xl font-black tabular-nums text-text-primary">
+                      {latestWeight.toFixed(1)}
+                      <span className="text-sm font-semibold text-text-muted"> {weightUnit}</span>
+                    </p>
+                  ) : (
+                    <p className="text-sm font-semibold text-text-muted">No weight recorded yet</p>
+                  )}
+                </div>
+
+                <div className="mt-4 h-16 min-w-0">
+                  {sparklineEntries.length >= 2 ? (
+                    (() => {
+                      const weights = sparklineEntries.map((entry) => toSafeNumber(entry.weight));
+                      const minWeight = Math.min(...weights);
+                      const maxWeight = Math.max(...weights);
+                      const range = maxWeight - minWeight || 1;
+                      const points = weights
+                        .map((weight, index) => {
+                          const x = weights.length === 1 ? 50 : (index / (weights.length - 1)) * 100;
+                          const y = 28 - ((weight - minWeight) / range) * 24;
+                          return `${x.toFixed(2)},${y.toFixed(2)}`;
+                        })
+                        .join(' ');
+                      return (
+                        <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="w-full h-full" role="img" aria-label="Weight trend">
+                          <polyline
+                            fill="none"
+                            stroke={macroColors.carbs}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            vectorEffect="non-scaling-stroke"
+                            points={points}
+                          />
+                        </svg>
+                      );
+                    })()
+                  ) : (
+                    <div className="h-full flex items-center justify-center rounded-lg border border-dashed border-border-default text-[11px] text-text-muted">
+                      Log at least 2 weigh-ins to see your trend
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+
+                <div className="mt-auto pt-4 flex items-center justify-end">
+                  <Link
+                    to="/progress"
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    <Plus size={13} aria-hidden="true" />
+                    Log Weight
+                  </Link>
+                </div>
               </div>
-              <div className="mt-5 border-t border-border-subtle pt-3 flex justify-between text-xs font-semibold text-text-secondary tabular-nums">
-                <span>Total macros</span>
-                <span>{formatNumber(totalMacroKcal)} kcal</span>
+
+              {/* Nutrition Check-in & Quick Actions */}
+              <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
+                      <Activity size={15} className="text-accent shrink-0" aria-hidden="true" />
+                      Nutrition Check-in
+                    </h2>
+                    <p className="text-[11px] text-text-muted tabular-nums mt-0.5">
+                      {latestNutritionLog ? `Last logged ${formatShortYmd(latestNutritionLog.date)}` : 'No check-ins yet'}
+                    </p>
+                  </div>
+                  {latestNutritionStatus ? (
+                    <span
+                      className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                        latestNutritionStatus === 'approved'
+                          ? 'border-emerald-500/30 bg-[rgba(16,185,129,0.12)] text-emerald-500'
+                          : latestNutritionStatus === 'rejected'
+                            ? 'border-red-500/30 bg-accent-subtle text-accent'
+                            : 'border-amber-500/30 bg-[rgba(245,158,11,0.12)] text-amber-500'
+                      }`}
+                    >
+                      {latestNutritionStatus === 'approved' ? <CheckCircle2 size={11} aria-hidden="true" /> : null}
+                      {latestNutritionStatus}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="mt-4">
+                  {latestNutritionLog ? (
+                    <>
+                      <p className="text-xl font-black tabular-nums text-text-primary">
+                        {formatNumber(latestNutritionLog.totalCalories)}
+                        <span className="text-sm font-semibold text-text-muted"> kcal</span>
+                      </p>
+                      <p className="mt-1 text-xs text-text-secondary tabular-nums">
+                        {formatNumber(latestNutritionLog.protein)}g P · {formatNumber(latestNutritionLog.carbs)}g C · {formatNumber(latestNutritionLog.fats)}g F
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm font-semibold text-text-muted flex items-center gap-2">
+                      <Clock size={14} aria-hidden="true" />
+                      No nutrition check-ins yet
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-auto pt-4 grid grid-cols-2 gap-2">
+                  {MEMBER_QUICK_LINKS.map((link) => {
+                    const LinkIcon = link.icon;
+                    return (
+                      <Link
+                        key={link.label}
+                        to={link.to}
+                        className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-border-subtle bg-surface-muted/60 px-3 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <LinkIcon size={13} className="shrink-0" aria-hidden="true" />
+                        <span className="truncate">{link.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        </Motion.div>
+          </Motion.div>
+
+          {/* Macro Split & Calorie Breakdown */}
+          <Motion.div {...fadeIn(0.25)}>
+            <div className="grid md:grid-cols-2 lg:grid-cols-[0.95fr_1.05fr] gap-5 items-stretch">
+              <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm flex flex-col">
+                <h2 className="text-lg font-semibold text-text-primary mb-4">Macro Split</h2>
+                <div className="relative h-64 min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={macroData}
+                        cx="50%"
+                        cy="50%"
+                        innerRadius="64%"
+                        outerRadius="86%"
+                        paddingAngle={3}
+                        cornerRadius={6}
+                        stroke={theme === 'dark' ? '#0d0d12' : '#ffffff'}
+                        strokeWidth={2}
+                        dataKey="value"
+                      >
+                        {macroData.map((_, i) => (
+                          <Cell key={i} fill={chartColors[i]} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(v) => `${v}g`}
+                        contentStyle={tooltipCard}
+                        itemStyle={{ color: tooltipText }}
+                        labelStyle={{ color: tooltipText }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <p className="text-2xl font-black tabular-nums text-text-primary">{formatNumber(results.calories)}</p>
+                    <p className="text-xs text-text-muted tabular-nums">kcal / day</p>
+                  </div>
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-text-muted">
+                  {macroData.map((entry, i) => (
+                    <div key={entry.name} className="flex items-center gap-1.5 tabular-nums">
+                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: chartColors[i] }} aria-hidden="true" />
+                      <span>{entry.name}</span>
+                      <span className="font-semibold text-text-secondary">{entry.value}g</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm flex flex-col">
+                <h2 className="text-lg font-semibold text-text-primary mb-4">Calorie Breakdown</h2>
+                <div className="space-y-5">
+                  {[
+                    { label: 'Protein', grams: results.macros.protein, cal: macroCalories.protein, key: 'protein' },
+                    { label: 'Carbs', grams: results.macros.carbs, cal: macroCalories.carbs, key: 'carbs' },
+                    { label: 'Fats', grams: results.macros.fats, cal: macroCalories.fats, key: 'fats' },
+                  ].map((m) => {
+                    const pct = results.calories > 0 ? Math.round((m.cal / results.calories) * 100) : 0;
+                    return (
+                      <div key={m.label} className="min-w-0">
+                        <div className="flex justify-between gap-2 text-sm mb-1">
+                          <span className="text-text-secondary font-medium">{m.label}</span>
+                          <span className="text-text-muted tabular-nums text-right">
+                            {m.grams}g · {formatNumber(m.cal)} kcal ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 rounded-full overflow-hidden bg-surface-muted">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{ width: `${clampPercent(pct)}%`, backgroundColor: macroColors[m.key] }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl border border-border-subtle bg-surface-muted/60 p-3 text-center">
+                  {[
+                    { label: 'Protein kcal', value: macroCalories.protein, pct: results.calories > 0 ? Math.round((macroCalories.protein / results.calories) * 100) : 0 },
+                    { label: 'Carbs kcal', value: macroCalories.carbs, pct: results.calories > 0 ? Math.round((macroCalories.carbs / results.calories) * 100) : 0 },
+                    { label: 'Fats kcal', value: macroCalories.fats, pct: results.calories > 0 ? Math.round((macroCalories.fats / results.calories) * 100) : 0 },
+                  ].map((item) => (
+                    <div key={item.label} className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-text-muted truncate">{item.label}</p>
+                      <p className="mt-0.5 text-sm font-bold text-text-primary tabular-nums">{formatNumber(item.value)}</p>
+                      <p className="text-[11px] text-text-muted tabular-nums">{item.pct}%</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-auto pt-4 border-t border-border-subtle flex justify-between text-xs font-semibold text-text-secondary tabular-nums">
+                  <span>Total from macros</span>
+                  <span>{formatNumber(macroSum)} kcal</span>
+                </div>
+                {Math.abs(macroRoundingDiff) > 0 ? (
+                  <p className="mt-1 text-[11px] text-text-muted tabular-nums">
+                    Rounded to nearest gram · {formatNumber(Math.abs(macroRoundingDiff))} kcal {macroRoundingDiff > 0 ? 'above' : 'below'} target
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </Motion.div>
+        </>
       )}
     </div>
   );
