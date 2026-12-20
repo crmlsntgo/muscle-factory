@@ -1,22 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import toast from 'react-hot-toast';
+import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
 import {
-  HiOutlineCheck,
-  HiOutlineClock,
-  HiOutlineDownload,
-  HiOutlineExclamationCircle,
-  HiOutlineFilter,
-  HiOutlineInformationCircle,
-  HiOutlinePencil,
-  HiOutlinePlus,
-  HiOutlineSearch,
-  HiOutlineTrash,
-  HiOutlineUser,
-  HiOutlineX,
-} from 'react-icons/hi';
-import { FaDumbbell } from 'react-icons/fa';
+  AlertTriangle,
+  Ban,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Dumbbell,
+  FileText,
+  Filter,
+  Info,
+  LayoutGrid,
+  List,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   createGymLog,
   getClients,
@@ -26,6 +38,7 @@ import {
   voidGymLog,
 } from '../services/firestoreService';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/useTheme';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import { useLockdown } from '../context/useLockdown';
 import {
@@ -34,17 +47,25 @@ import {
 } from '../utils/membership';
 
 const SUBSCRIPTION_OPTIONS = [
-  { value: 'daily pass', label: 'Daily pass' },
+  { value: 'daily pass', label: 'Daily Pass' },
   { value: 'monthly subscription', label: 'Monthly Subscription' },
 ];
 
 const SUBSCRIPTION_FILTER_OPTIONS = [
   { value: 'all', label: 'All Subscriptions' },
   { value: 'monthly subscription', label: 'Monthly Subscription' },
-  { value: 'daily pass', label: 'Daily pass' },
+  { value: 'daily pass', label: 'Daily Pass' },
 ];
 
 const ENTRY_COST = 70;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+const CTRL_CHAR_CODES = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127,
+];
+const CTRL_CHARS_RE = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString(16).padStart(2, '0')}`).join('')}]`, 'g');
+const stripControlChars = (value) => value.replace(CTRL_CHARS_RE, '').replace(/[\r\n]/g, '');
 
 const getCurrentTimeStr = () => {
   const now = new Date();
@@ -53,17 +74,66 @@ const getCurrentTimeStr = () => {
   return `${hours}:${minutes}`;
 };
 
-const getTodayDateStr = () => new Date().toISOString().slice(0, 10);
+const getLocalTodayStr = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
-const initialForm = {
-  clientId: '',
-  memberName: '',
-  subscriptionType: 'daily pass',
-  date: getTodayDateStr(),
-  timeIn: '',
-  timeOut: '',
-  membershipOverride: false,
-  membershipOverrideReason: '',
+const parseLocalDate = (dateStr) => {
+  if (typeof dateStr !== 'string' || !DATE_RE.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  return date;
+};
+
+const formatDisplayDate = (dateStr) => {
+  const d = parseLocalDate(dateStr);
+  if (!d) return '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const computeSessionDuration = (timeIn, timeOut) => {
+  if (typeof timeIn !== 'string' || typeof timeOut !== 'string') return null;
+  const inMatch = TIME_RE.exec(timeIn.trim());
+  const outMatch = TIME_RE.exec(timeOut.trim());
+  if (!inMatch || !outMatch) return null;
+
+  const inMin = Number(inMatch[1]) * 60 + Number(inMatch[2]);
+  let outMin = Number(outMatch[1]) * 60 + Number(outMatch[2]);
+  let overnight = false;
+
+  if (outMin < inMin) {
+    outMin += 1440;
+    overnight = true;
+  }
+
+  const diff = outMin - inMin;
+  const hrs = Math.floor(diff / 60);
+  const mins = diff % 60;
+  const base = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+  return overnight ? `${base} (+1d)` : base;
+};
+
+const formatOwnerDisplayName = (name) => {
+  if (!name) return 'Guest';
+  if (name.includes('@')) return name;
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const getInitials = (name) => {
+  const cleaned = (name || '').trim();
+  if (!cleaned) return 'GY';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0].charAt(0) + words[words.length - 1].charAt(0)).toUpperCase();
 };
 
 const blobToDataUrl = (blob) =>
@@ -76,29 +146,87 @@ const blobToDataUrl = (blob) =>
 
 const getSubscriptionLabel = (value) => {
   const matched = SUBSCRIPTION_OPTIONS.find((option) => option.value === value);
-  return matched?.label ?? 'Daily pass';
+  return matched?.label ?? 'Daily Pass';
 };
 
 const isDailyPass = (value) => String(value || '').toLowerCase() === 'daily pass';
 
+const buildInitialForm = () => ({
+  clientId: '',
+  memberName: '',
+  subscriptionType: 'daily pass',
+  date: getLocalTodayStr(),
+  timeIn: '',
+  timeOut: '',
+  membershipOverride: false,
+  membershipOverrideReason: '',
+});
+
+const initialFormErrors = {
+  member: '',
+  date: '',
+  override: '',
+};
+
+function useModalBehavior(isOpen, onClose, disabled = false) {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (disabled) return;
+        e.preventDefault();
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, onClose, disabled]);
+}
+
 export default function GymLogsPage() {
   const { user } = useAuth();
+  const { theme } = useTheme();
   const { lockdownActive } = useLockdown();
+  const shouldReduce = useReducedMotion();
+  const isDark = theme === 'dark';
 
   const [clients, setClients] = useState([]);
   const [memberships, setMemberships] = useState([]);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [approvingId, setApprovingId] = useState(null);
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [checkingOutId, setCheckingOutId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
-  const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, memberName: '' });
-const [overrideModal, setOverrideModal] = useState({ open: false, reason: '', context: 'create' });
 
+  const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, memberName: '' });
+  const [overrideModal, setOverrideModal] = useState({
+    open: false,
+    reason: '',
+    error: '',
+    context: 'create',
+  });
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportApprovalScope, setExportApprovalScope] = useState('approved');
+  const [exportDateScope, setExportDateScope] = useState('today');
+
+  const [dailyPassMode, setDailyPassMode] = useState('walkin');
   const [searchTerm, setSearchTerm] = useState('');
   const [subscriptionFilter, setSubscriptionFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('active');
+  const [viewMode, setViewMode] = useState('table');
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [editingId, setEditingId] = useState(null);
   const [updating, setUpdating] = useState(false);
@@ -112,53 +240,100 @@ const [overrideModal, setOverrideModal] = useState({ open: false, reason: '', co
     membershipOverrideReason: '',
   });
 
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState(buildInitialForm);
+  const [formErrors, setFormErrors] = useState(initialFormErrors);
 
-  const fetchLogs = async () => {
-    setLoading(true);
+  const mountedRef = useRef(true);
+  const memberSelectRef = useRef(null);
+  const walkinInputRef = useRef(null);
+  const dateInputRef = useRef(null);
+  const overrideInputRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchLogs = useCallback(async ({ silent = false } = {}) => {
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const rows = await getGymLogs();
+      if (!mountedRef.current) return;
       setLogs(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to load gym logs');
+    } catch {
+      console.error('Failed to load gym logs');
+      if (mountedRef.current) toast.error('Failed to load gym logs');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchLogs();
-  }, [user?.uid]);
+    if (!user?.uid) {
+      setLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
 
-  useEffect(() => {
-    if (!user?.uid) return;
-
-    const fetchSupportingData = async () => {
+    const loadAll = async () => {
+      setLoading(true);
       try {
-        const [clientsData, membershipsData] = await Promise.all([
+        const [rows, clientsData, membershipsData] = await Promise.all([
+          getGymLogs(),
           getClients(user.uid),
           getMemberships(),
         ]);
+        if (cancelled || !mountedRef.current) return;
+        setLogs(rows);
         setClients(clientsData);
         setMemberships(membershipsData);
-      } catch (err) {
-        console.error(err);
-        toast.error('Failed to load membership or client data');
+      } catch {
+        console.error('Failed to load clients or memberships');
+        if (!cancelled && mountedRef.current) {
+          toast.error('Failed to load attendance data');
+        }
+      } finally {
+        if (!cancelled && mountedRef.current) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchSupportingData();
+    loadAll();
+    return () => {
+      cancelled = true;
+    };
   }, [user?.uid]);
 
   useEffect(() => {
     if (!lockdownActive) return;
-
     setEditingId(null);
     setDeleteModal({ open: false, logId: null, memberName: '' });
+    setOverrideModal({ open: false, reason: '', error: '', context: 'create' });
+    setExportModalOpen(false);
   }, [lockdownActive]);
 
-  // Real-time eligibility evaluation for selected client and date
+  const closeOverrideModal = useCallback(() => {
+    setOverrideModal({ open: false, reason: '', error: '', context: 'create' });
+  }, []);
+
+  const closeExportModal = useCallback(() => {
+    if (downloading) return;
+    setExportModalOpen(false);
+  }, [downloading]);
+
+  useModalBehavior(overrideModal.open, closeOverrideModal, false);
+  useModalBehavior(exportModalOpen, closeExportModal, downloading);
+
   const selectedClient = useMemo(
     () => clients.find((entry) => entry.id === form.clientId) || null,
     [clients, form.clientId]
@@ -187,7 +362,6 @@ const [overrideModal, setOverrideModal] = useState({ open: false, reason: '', co
     return isMembershipExpiringSoon(activeMembershipRecord, form.date, 3);
   }, [activeMembershipRecord, form.date]);
 
-  // Open check-in detection for selected member on current date
   const openCheckInForSelected = useMemo(() => {
     if (!form.clientId || !form.date) return null;
     return logs.find(
@@ -201,18 +375,41 @@ const [overrideModal, setOverrideModal] = useState({ open: false, reason: '', co
 
   const editingLog = useMemo(() => logs.find((log) => log.id === editingId) || null, [logs, editingId]);
 
-const editClientMemberships = useMemo(() => {
-  if (!editingLog?.clientId) return [];
-  return memberships.filter((m) => m.clientId === editingLog.clientId);
-}, [memberships, editingLog]);
+  const editClientMemberships = useMemo(() => {
+    if (!editingLog?.clientId) return [];
+    return memberships.filter((m) => m.clientId === editingLog.clientId);
+  }, [memberships, editingLog]);
 
-const editEligibility = useMemo(() => {
-  if (!editingLog) return null;
-  return evaluateMembershipEligibility(editClientMemberships, {
-    subscriptionType: editForm.subscriptionType,
-    date: editForm.date,
-  });
-}, [editClientMemberships, editingLog, editForm.subscriptionType, editForm.date]);
+  const editEligibility = useMemo(() => {
+    if (!editingLog) return null;
+    return evaluateMembershipEligibility(editClientMemberships, {
+      subscriptionType: editForm.subscriptionType,
+      date: editForm.date,
+    });
+  }, [editClientMemberships, editingLog, editForm.subscriptionType, editForm.date]);
+
+  const handleCategorySwitch = (nextType) => {
+    setForm((prev) => ({
+      ...prev,
+      subscriptionType: nextType,
+      membershipOverride: false,
+      membershipOverrideReason: '',
+    }));
+    setFormErrors(initialFormErrors);
+  };
+
+  const handleDailyPassModeSwitch = (mode) => {
+    setDailyPassMode(mode);
+    setForm((prev) => ({
+      ...prev,
+      clientId: mode === 'walkin' ? '' : prev.clientId,
+      memberName: mode === 'walkin' ? '' : prev.memberName,
+      membershipOverride: false,
+      membershipOverrideReason: '',
+    }));
+    setFormErrors(initialFormErrors);
+  };
+
   const handleClientSelect = (clientId) => {
     const client = clients.find((c) => c.id === clientId);
     if (!client) {
@@ -223,111 +420,127 @@ const editEligibility = useMemo(() => {
         membershipOverride: false,
         membershipOverrideReason: '',
       }));
+      setFormErrors((prev) => ({ ...prev, member: '', override: '' }));
       return;
     }
-
-    // Check if client has active membership today
-    const clientMems = memberships.filter((m) => m.clientId === client.id);
-    const testEligibility = evaluateMembershipEligibility(clientMems, {
-      subscriptionType: 'monthly subscription',
-      date: form.date || getTodayDateStr(),
-    });
-
-    const defaultSub = testEligibility.eligible ? 'monthly subscription' : 'daily pass';
 
     setForm((prev) => ({
       ...prev,
       clientId: client.id,
       memberName: client.name || '',
-      subscriptionType: defaultSub,
       membershipOverride: false,
       membershipOverrideReason: '',
     }));
+    setFormErrors((prev) => ({ ...prev, member: '', override: '' }));
   };
 
   const handleChange = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-  };
-
-  const handleSetTimeInNow = () => {
-    handleChange('timeIn', getCurrentTimeStr());
-  };
-
-  const handleSetTimeOutNow = () => {
-    handleChange('timeOut', getCurrentTimeStr());
+    const nextVal =
+      key === 'memberName'
+        ? stripControlChars(value).slice(0, 80)
+        : key === 'membershipOverrideReason'
+          ? stripControlChars(value).slice(0, 200)
+          : value;
+    setForm((prev) => ({ ...prev, [key]: nextVal }));
+    if (key === 'memberName') setFormErrors((prev) => ({ ...prev, member: '' }));
+    if (key === 'date') setFormErrors((prev) => ({ ...prev, date: '' }));
+    if (key === 'membershipOverrideReason') setFormErrors((prev) => ({ ...prev, override: '' }));
   };
 
   const handleQuickCheckOut = async (logToClose) => {
-    if (!logToClose?.id) return;
+    if (!logToClose?.id || checkingOutId) return;
     const nowTime = getCurrentTimeStr();
+    setCheckingOutId(logToClose.id);
     try {
       await updateGymLog(logToClose.id, { timeOut: nowTime });
       setLogs((prev) =>
         prev.map((row) => (row.id === logToClose.id ? { ...row, timeOut: nowTime } : row))
       );
-      toast.success(`Checked out ${logToClose.memberName} at ${nowTime}`);
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to update time out');
+      toast.success(`Checked out ${formatOwnerDisplayName(logToClose.memberName)} at ${nowTime}`);
+    } catch {
+      console.error('Failed to update check-out time');
+      toast.error('Failed to update check-out time');
+    } finally {
+      setCheckingOutId(null);
     }
   };
+
+  const isWalkInDailyPass = form.subscriptionType === 'daily pass' && dailyPassMode === 'walkin';
 
   const handleAddLog = async (e) => {
     e.preventDefault();
     if (saving) return;
 
+    if (isWalkInDailyPass) {
+      toast.error('Walk-in guest check-ins require enabling optional clientId in createGymLog.');
+      return;
+    }
+
+    const cleanedName = form.memberName.replace(/\s+/g, ' ').trim();
+    const cleanedOverrideReason = form.membershipOverrideReason.replace(/\s+/g, ' ').trim();
+
+    const nextErrors = { ...initialFormErrors };
+    if (!form.clientId) {
+      nextErrors.member = 'Select a registered member.';
+    }
+    if (!parseLocalDate(form.date)) {
+      nextErrors.date = 'Select a valid check-in date.';
+    }
+    if (form.subscriptionType === 'monthly subscription' && !clientEligibility?.eligible) {
+      if (!form.membershipOverride || !cleanedOverrideReason) {
+        nextErrors.override = 'Active monthly plan required, or authorize an admin override with a reason.';
+      }
+    } else if (form.membershipOverride && !cleanedOverrideReason) {
+      nextErrors.override = 'Enter a reason for the membership override.';
+    }
+
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFormErrors(nextErrors);
+      if (nextErrors.member) memberSelectRef.current?.focus();
+      else if (nextErrors.date) dateInputRef.current?.focus();
+      else if (nextErrors.override) overrideInputRef.current?.focus();
+      return;
+    }
+
     const payload = {
       clientId: form.clientId,
-      memberName: form.memberName.trim(),
+      memberName: cleanedName,
       subscriptionType: form.subscriptionType,
       date: form.date,
       timeIn: form.timeIn || getCurrentTimeStr(),
       timeOut: form.timeOut || null,
       approved: false,
       membershipOverride: form.membershipOverride,
-      membershipOverrideReason: form.membershipOverrideReason,
+      membershipOverrideReason: cleanedOverrideReason,
     };
 
-    if (!payload.clientId) return toast.error('Select an active member');
-    if (!payload.subscriptionType) return toast.error('Membership category is required');
-    if (!payload.date) return toast.error('Date is required');
-
-    // Frontend validation for ineligible monthly check-in without override
-    if (
-      payload.subscriptionType === 'monthly subscription' &&
-      !clientEligibility?.eligible
-    ) {
-      if (!payload.membershipOverride || !payload.membershipOverrideReason.trim()) {
-        return toast.error(
-          'This member does not have an active membership for the selected date. An authorized override reason is required.'
-        );
-      }
-    }
-
-    if (payload.membershipOverride && !payload.membershipOverrideReason.trim()) {
-      return toast.error('Enter a reason for the membership override');
-    }
-
+    setFormErrors(initialFormErrors);
     setSaving(true);
     try {
       await createGymLog(payload);
-      toast.success(`Check-in recorded for ${payload.memberName}`);
+      toast.success(`Check-in recorded for ${formatOwnerDisplayName(payload.memberName)}`);
       setForm((prev) => ({
-        ...initialForm,
+        ...buildInitialForm(),
+        subscriptionType: prev.subscriptionType,
         date: prev.date,
-        timeIn: '',
-        timeOut: '',
       }));
-      await fetchLogs();
+      await fetchLogs({ silent: true });
     } catch (err) {
-      console.error(err);
-      toast.error(err?.message || 'Failed to add gym log entry');
+      console.error('Failed to record check-in');
+      const knownMessages = {
+        'duplicate-open-check-in': 'This member already has an open check-in for this date.',
+        'archived-client': 'Archived members cannot receive new attendance records.',
+        'membership-ineligible': 'This member does not have an active membership for the selected date.',
+        'client-not-found': 'The selected member no longer exists.',
+      };
+      toast.error(knownMessages[err?.code] || 'Failed to record check-in');
     } finally {
       setSaving(false);
     }
   };
 
   const handleApprovalToggle = async (log) => {
+    if (approvingId || bulkApproving) return;
     setApprovingId(log.id);
     try {
       await updateGymLog(log.id, { approved: !log.approved });
@@ -335,8 +548,8 @@ const editEligibility = useMemo(() => {
         prev.map((row) => (row.id === log.id ? { ...row, approved: !row.approved } : row))
       );
       toast.success(!log.approved ? 'Log entry approved' : 'Approval removed');
-    } catch (err) {
-      console.error(err);
+    } catch {
+      console.error('Failed to update approval status');
       toast.error('Failed to update approval status');
     } finally {
       setApprovingId(null);
@@ -357,7 +570,7 @@ const editEligibility = useMemo(() => {
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteModal.logId) return;
+    if (!deleteModal.logId || deletingId) return;
 
     const logId = deleteModal.logId;
     setDeletingId(logId);
@@ -371,22 +584,13 @@ const editEligibility = useMemo(() => {
 
       if (editingId === logId) {
         setEditingId(null);
-        setEditForm({
-          memberName: '',
-          subscriptionType: 'daily pass',
-          date: '',
-          timeIn: '',
-          timeOut: '',
-          membershipOverride: false,
-          membershipOverrideReason: '',
-        });
       }
 
       setDeleteModal({ open: false, logId: null, memberName: '' });
       toast.success('Log entry voided');
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to void log entry');
+    } catch {
+      console.error('Failed to void gym log');
+      toast.error('Failed to void gym log');
     } finally {
       setDeletingId(null);
     }
@@ -397,7 +601,7 @@ const editEligibility = useMemo(() => {
     setEditForm({
       memberName: log.memberName || '',
       subscriptionType: log.subscriptionType || 'daily pass',
-      date: log.date || getTodayDateStr(),
+      date: log.date || getLocalTodayStr(),
       timeIn: log.timeIn || '',
       timeOut: log.timeOut || '',
       membershipOverride: !!log.membershipOverride,
@@ -406,24 +610,20 @@ const editEligibility = useMemo(() => {
   };
 
   const handleEditChange = (key, value) => {
-    setEditForm((prev) => ({ ...prev, [key]: value }));
+    const nextVal =
+      key === 'membershipOverrideReason' ? stripControlChars(value).slice(0, 200) : value;
+    setEditForm((prev) => ({ ...prev, [key]: nextVal }));
   };
 
   const handleEditCancel = () => {
     if (updating) return;
     setEditingId(null);
-    setEditForm({
-      memberName: '',
-      subscriptionType: 'daily pass',
-      date: '',
-      timeIn: '',
-      timeOut: '',
-      membershipOverride: false,
-      membershipOverrideReason: '',
-    });
   };
 
   const handleEditSave = async (logId) => {
+    if (updating) return;
+
+    const cleanedOverrideReason = editForm.membershipOverrideReason.replace(/\s+/g, ' ').trim();
     const payload = {
       memberName: editForm.memberName.trim(),
       subscriptionType: editForm.subscriptionType,
@@ -431,13 +631,24 @@ const editEligibility = useMemo(() => {
       timeIn: editForm.timeIn || null,
       timeOut: editForm.timeOut || null,
       membershipOverride: editForm.membershipOverride,
-      membershipOverrideReason: editForm.membershipOverrideReason,
+      membershipOverrideReason: cleanedOverrideReason,
     };
 
     if (!payload.memberName) return toast.error('Member name is required');
     if (!payload.subscriptionType) return toast.error('Membership category is required');
-    if (!payload.date) return toast.error('Date is required');
-    if (payload.membershipOverride && !payload.membershipOverrideReason.trim()) {
+    if (!parseLocalDate(payload.date)) return toast.error('Valid date is required');
+
+    if (
+      payload.subscriptionType === 'monthly subscription' &&
+      editingLog?.clientId &&
+      !editEligibility?.eligible
+    ) {
+      if (!payload.membershipOverride || !cleanedOverrideReason) {
+        return toast.error('No active monthly membership on that date. Authorize an override with a reason.');
+      }
+    }
+
+    if (payload.membershipOverride && !cleanedOverrideReason) {
       return toast.error('Enter a reason for the membership override');
     }
 
@@ -447,27 +658,18 @@ const editEligibility = useMemo(() => {
       setLogs((prev) => prev.map((row) => (row.id === logId ? { ...row, ...payload } : row)));
       toast.success('Log entry updated');
       setEditingId(null);
-      setEditForm({
-        memberName: '',
-        subscriptionType: 'daily pass',
-        date: '',
-        timeIn: '',
-        timeOut: '',
-        membershipOverride: false,
-        membershipOverrideReason: '',
-      });
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to update log entry');
+    } catch {
+      console.error('Failed to update gym log');
+      toast.error('Failed to update gym log');
     } finally {
       setUpdating(false);
     }
   };
 
   const handleOverrideConfirm = () => {
-    const reason = overrideModal.reason.trim();
+    const reason = stripControlChars(overrideModal.reason).replace(/\s+/g, ' ').trim().slice(0, 200);
     if (!reason) {
-      toast.error('Enter a reason for the membership override');
+      setOverrideModal((prev) => ({ ...prev, error: 'Override reason is required.' }));
       return;
     }
     if (overrideModal.context === 'edit') {
@@ -479,22 +681,48 @@ const editEligibility = useMemo(() => {
         membershipOverride: true,
         membershipOverrideReason: reason,
       }));
+      setFormErrors((prev) => ({ ...prev, override: '' }));
     }
-    setOverrideModal({ open: false, reason: '', context: 'create' });
+    setOverrideModal({ open: false, reason: '', error: '', context: 'create' });
   };
-  const todayDateStr = getTodayDateStr();
+
+  const todayDateStr = getLocalTodayStr();
+
+  const statusCounts = useMemo(() => {
+    const counts = {
+      active: 0,
+      present: 0,
+      completed: 0,
+      pending: 0,
+      approved: 0,
+      voided: 0,
+    };
+    logs.forEach((log) => {
+      if (log.status === 'void') {
+        counts.voided += 1;
+        return;
+      }
+      counts.active += 1;
+      if (log.timeIn && !log.timeOut) counts.present += 1;
+      if (log.timeOut) counts.completed += 1;
+      if (log.approved) counts.approved += 1;
+      else counts.pending += 1;
+    });
+    return counts;
+  }, [logs]);
+
   const kpiStats = useMemo(() => {
     const todayLogs = logs.filter((l) => l.date === todayDateStr && l.status !== 'void');
     const currentlyInGym = todayLogs.filter((l) => l.timeIn && !l.timeOut).length;
     const totalToday = todayLogs.length;
+    const pendingApproval = statusCounts.pending;
     const dailyPassRevenue = todayLogs
       .filter((l) => isDailyPass(l.subscriptionType))
       .reduce((sum) => sum + ENTRY_COST, 0);
 
-    return { currentlyInGym, totalToday, dailyPassRevenue };
-  }, [logs, todayDateStr]);
+    return { currentlyInGym, totalToday, pendingApproval, dailyPassRevenue };
+  }, [logs, todayDateStr, statusCounts.pending]);
 
-  // Filtered attendance list
   const filteredLogs = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
     return logs.filter((log) => {
@@ -508,17 +736,16 @@ const editEligibility = useMemo(() => {
       const isOpen = !isVoid && log.timeIn && !log.timeOut;
       const isCompleted = !isVoid && Boolean(log.timeOut);
 
-      // Subscription Filter
       const matchesSubscription =
         subscriptionFilter === 'all' || subscriptionType === subscriptionFilter;
       if (!matchesSubscription) return false;
 
-      // Status Filter
+      if (statusFilter === 'active' && isVoid) return false;
       if (statusFilter === 'present' && !isOpen) return false;
       if (statusFilter === 'completed' && !isCompleted) return false;
       if (statusFilter === 'pending' && (isApproved || isVoid)) return false;
+      if (statusFilter === 'approved' && (!isApproved || isVoid)) return false;
       if (statusFilter === 'voided' && !isVoid) return false;
-      if (statusFilter === 'active' && isVoid) return false;
 
       if (!term) return true;
 
@@ -533,6 +760,89 @@ const editEligibility = useMemo(() => {
     });
   }, [logs, searchTerm, subscriptionFilter, statusFilter]);
 
+  const visiblePendingLogs = useMemo(
+    () => filteredLogs.filter((log) => log.status !== 'void' && !log.approved),
+    [filteredLogs]
+  );
+
+  const handleBulkApproveVisible = async () => {
+    if (bulkApproving || !visiblePendingLogs.length || lockdownActive) return;
+    setBulkApproving(true);
+    try {
+      const results = await Promise.allSettled(
+        visiblePendingLogs.map((log) => updateGymLog(log.id, { approved: true }))
+      );
+      const succeededIds = new Set();
+      let failCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          succeededIds.add(visiblePendingLogs[idx].id);
+        } else {
+          failCount += 1;
+        }
+      });
+
+      if (succeededIds.size > 0) {
+        setLogs((prev) =>
+          prev.map((row) => (succeededIds.has(row.id) ? { ...row, approved: true } : row))
+        );
+      }
+
+      if (failCount === 0) {
+        toast.success(`Approved ${succeededIds.size} attendance ${succeededIds.size === 1 ? 'log' : 'logs'}`);
+      } else if (succeededIds.size > 0) {
+        toast.error(`Approved ${succeededIds.size} logs; ${failCount} failed`);
+      } else {
+        toast.error('Failed to update approval status');
+      }
+    } catch {
+      console.error('Failed to update approval status');
+      toast.error('Failed to update approval status');
+    } finally {
+      setBulkApproving(false);
+    }
+  };
+
+  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  const paginatedLogs = useMemo(
+    () => filteredLogs.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [filteredLogs, currentPage, pageSize]
+  );
+
+  const exportReportRows = useMemo(() => {
+    let base;
+    if (exportDateScope === 'today') {
+      base = logs.filter((l) => l.status !== 'void' && l.date === todayDateStr);
+    } else if (exportDateScope === 'filtered') {
+      base = filteredLogs.filter((l) => l.status !== 'void');
+    } else {
+      base = logs.filter((l) => l.status !== 'void');
+    }
+
+    if (exportApprovalScope === 'approved') {
+      return base.filter((l) => !!l.approved);
+    }
+    return base;
+  }, [logs, filteredLogs, exportDateScope, exportApprovalScope, todayDateStr]);
+
+  const exportSummary = useMemo(() => {
+    const approvedCount = exportReportRows.filter((l) => !!l.approved).length;
+    const pendingCount = exportReportRows.length - approvedCount;
+    const dailyPassCount = exportReportRows.filter((l) => isDailyPass(l.subscriptionType)).length;
+    const revenue = dailyPassCount * ENTRY_COST;
+    return {
+      total: exportReportRows.length,
+      approvedCount,
+      pendingCount,
+      dailyPassCount,
+      revenue,
+    };
+  }, [exportReportRows]);
+
   const resolveLogoDataUrl = async () => {
     try {
       const response = await fetch('/landinglogo.png');
@@ -544,6 +854,7 @@ const editEligibility = useMemo(() => {
   };
 
   const handleDownloadLogs = async () => {
+    if (downloading || !exportReportRows.length) return;
     setDownloading(true);
     try {
       const logoSrc = await resolveLogoDataUrl();
@@ -557,36 +868,42 @@ const editEligibility = useMemo(() => {
         }
       }
 
+      const approvalLabel = exportApprovalScope === 'approved' ? 'Approved Only' : 'All Active Logs';
+      const dateLabel =
+        exportDateScope === 'today'
+          ? `Today (${todayDateStr})`
+          : exportDateScope === 'filtered'
+            ? 'Current Filtered View'
+            : 'All Active Dates';
+
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(22);
       pdf.setTextColor(220, 38, 38);
-      pdf.text('Muscle Factory', 110, 58);
+      pdf.text('Muscle Factory', 110, 56);
 
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(11);
       pdf.setTextColor(71, 85, 105);
-      pdf.text('Official gym attendance and front-desk log report.', 110, 76);
-      pdf.text(`Generated on ${new Date().toLocaleString()}`, 110, 92);
+      pdf.text('Official gym attendance and front-desk log report.', 110, 74);
+      pdf.text(`Scope: ${approvalLabel} | Date: ${dateLabel}`, 110, 90);
+      pdf.text(`Generated on ${new Date().toLocaleString()}`, 110, 104);
 
       pdf.setDrawColor(226, 232, 240);
-      pdf.line(40, 108, 555, 108);
+      pdf.line(40, 118, 555, 118);
 
-      const reportLogs = logs.filter((log) => log.status !== 'void');
-      const bodyRows = reportLogs.length
-        ? reportLogs.map((log, index) => [
-            `${index + 1}`,
-            log.memberName || '—',
-            getSubscriptionLabel(log.subscriptionType),
-            log.date || '—',
-            log.timeIn || '—',
-            log.timeOut || '—',
-            log.approved ? 'Approved' : 'Pending',
-            isDailyPass(log.subscriptionType) ? `PHP ${ENTRY_COST.toFixed(2)}` : 'PHP 0.00',
-          ])
-        : [['-', 'No gym log entries', '-', '-', '-', '-', '-', '-']];
+      const bodyRows = exportReportRows.map((log, index) => [
+        `${index + 1}`,
+        log.memberName || '—',
+        getSubscriptionLabel(log.subscriptionType),
+        log.date || '—',
+        log.timeIn || '—',
+        log.timeOut || '—',
+        log.approved ? 'Approved' : 'Pending',
+        isDailyPass(log.subscriptionType) ? `PHP ${ENTRY_COST.toFixed(2)}` : 'PHP 0.00',
+      ]);
 
       autoTable(pdf, {
-        startY: 122,
+        startY: 132,
         head: [['#', 'Member Name', 'Category', 'Date', 'Time In', 'Time Out', 'Approval', 'Entry Cost']],
         body: bodyRows,
         margin: { left: 40, right: 40 },
@@ -595,268 +912,440 @@ const editEligibility = useMemo(() => {
         alternateRowStyles: { fillColor: [248, 250, 252] },
       });
 
-      const totalRevenue = reportLogs.reduce(
-        (sum, log) => (isDailyPass(log.subscriptionType) ? sum + ENTRY_COST : sum),
-        0
+      const totalY = (pdf.lastAutoTable?.finalY || 160) + 24;
+
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(10);
+      pdf.setTextColor(71, 85, 105);
+      pdf.text(
+        `Records: ${exportSummary.total}   |   Approved: ${exportSummary.approvedCount}   |   Pending: ${exportSummary.pendingCount}   |   Daily Passes: ${exportSummary.dailyPassCount}`,
+        40,
+        totalY
       );
-      const totalY = (pdf.lastAutoTable?.finalY || 150) + 24;
 
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(12);
       pdf.setTextColor(220, 38, 38);
-      pdf.text(`Total Daily Pass Revenue: PHP ${totalRevenue.toFixed(2)}`, 40, totalY);
+      pdf.text(`Total Daily Pass Revenue: PHP ${exportSummary.revenue.toFixed(2)}`, 40, totalY + 18);
 
-      pdf.save(`muscle-factory-attendance-${getTodayDateStr()}.pdf`);
-      toast.success('Gym attendance PDF report downloaded');
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to download PDF logs');
+      pdf.save(`muscle-factory-attendance-${todayDateStr}.pdf`);
+      toast.success('Attendance PDF report downloaded');
+      setExportModalOpen(false);
+    } catch {
+      console.error('Failed to export attendance PDF');
+      toast.error('Failed to export attendance PDF');
     } finally {
       setDownloading(false);
     }
   };
 
+  const statusBadge = (isVoid, isOpen) => {
+    if (isVoid) {
+      return (
+        <span
+          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+            isDark
+              ? 'bg-surface-muted text-text-muted border border-border-subtle'
+              : 'bg-surface-muted text-text-secondary border border-border-subtle'
+          }`}
+        >
+          Voided
+        </span>
+      );
+    }
+    if (isOpen) {
+      return (
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+            isDark
+              ? 'bg-[rgba(16,185,129,0.16)] text-emerald-400 border border-emerald-500/25'
+              : 'bg-[rgba(16,185,129,0.14)] text-emerald-700 border border-emerald-500/20'
+          }`}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+          In Gym
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-semibold text-text-secondary">
+        Completed
+      </span>
+    );
+  };
+
+  const inputClass =
+    'w-full px-4 py-2.5 rounded-xl bg-surface-subtle border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-red-500/25 focus:border-red-500';
+
+  const fadeIn = (delay = 0) =>
+    shouldReduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 12 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.32, delay },
+        };
+
   return (
-    <div className="space-y-6">
-      {/* ─── Header & Operational Glance ─── */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-text-primary flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-contrast shadow-xs">
-              <FaDumbbell className="text-base" />
-            </span>
-            <span>Front-Desk Attendance</span>
-          </h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            Manage member arrivals, check-in eligibility, and floor attendance logs.
-          </p>
-        </div>
-
-        {!lockdownActive && (
-          <button
-            type="button"
-            onClick={handleDownloadLogs}
-            disabled={downloading}
-            className="btn-secondary self-start sm:self-auto"
-          >
-            <HiOutlineDownload className="text-base" />
-            <span>{downloading ? 'Preparing PDF...' : 'Export Attendance PDF'}</span>
-          </button>
-        )}
-      </div>
-
-      {/* ─── Quick KPI Glance Badges ─── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="card-base flex items-center justify-between p-4 bg-surface">
+    <div className="space-y-8">
+      {/* Page Header */}
+      <Motion.div {...fadeIn(0)}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Currently On Floor
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              ADMINISTRATION · FRONT DESK
             </p>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-text-primary">
-                {kpiStats.currentlyInGym}
-              </span>
-              <span className="text-xs text-text-secondary">active check-ins</span>
-            </div>
+            <h1 className="mt-1 text-2xl font-bold text-text-primary flex items-center gap-2.5">
+              <Dumbbell size={22} className="text-accent" aria-hidden="true" />
+              Front-Desk Attendance
+            </h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Log walk-in daily passes, verify monthly check-ins, approve logs, and export owner reports.
+            </p>
           </div>
-          <span className="relative flex h-3 w-3">
-            {kpiStats.currentlyInGym > 0 && (
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            )}
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-          </span>
-        </div>
 
-        <div className="card-base flex items-center justify-between p-4 bg-surface">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fetchLogs({ silent: true })}
+              disabled={isRefreshing || loading}
+              aria-label="Refresh attendance logs"
+              title="Refresh attendance logs"
+              className="inline-flex items-center justify-center rounded-xl border border-border-default bg-surface p-2.5 text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            </button>
+
+            {!lockdownActive && (
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-border-default bg-surface px-4 py-2.5 text-sm font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+              >
+                <Download size={16} aria-hidden="true" />
+                <span>Export Attendance PDF</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </Motion.div>
+
+      {/* 4-Tile KPI Strip */}
+      <Motion.div {...fadeIn(0.04)}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="relative overflow-hidden rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                Currently On Floor
+              </p>
+              <span className="relative flex h-2.5 w-2.5" aria-hidden="true">
+                {kpiStats.currentlyInGym > 0 && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${kpiStats.currentlyInGym > 0 ? 'bg-emerald-500' : 'bg-text-muted/40'}`} />
+              </span>
+            </div>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.currentlyInGym}</p>
+            <p className="mt-0.5 text-xs text-text-muted">Active check-ins today</p>
+          </div>
+
+          <div className="rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <Clock size={14} aria-hidden="true" />
               Total Today
             </p>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-text-primary">
-                {kpiStats.totalToday}
-              </span>
-              <span className="text-xs text-text-secondary">arrivals logged</span>
-            </div>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.totalToday}</p>
+            <p className="mt-0.5 text-xs text-text-muted">Arrivals logged</p>
           </div>
-          <HiOutlineClock className="text-xl text-text-muted" />
-        </div>
 
-        <div className="card-base flex items-center justify-between p-4 bg-surface">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Daily Pass Revenue
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter(statusFilter === 'pending' ? 'active' : 'pending');
+              setCurrentPage(1);
+            }}
+            className="text-left rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm transition-colors hover:border-border-default"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+              Pending Approval
             </p>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-accent">
-                ₱{kpiStats.dailyPassRevenue.toFixed(2)}
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.pendingApproval}</p>
+            <p className="mt-0.5 text-xs text-text-muted">
+              {kpiStats.pendingApproval > 0 ? 'Ready to review' : 'All approved'}
+            </p>
+          </button>
+
+          <div className="rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                Daily Pass Revenue
+              </p>
+              <span className="rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-secondary">
+                ₱{ENTRY_COST}/pass
               </span>
-              <span className="text-xs text-text-secondary">today</span>
             </div>
+            <p className="mt-1 text-2xl font-black tabular-nums text-accent">
+              ₱{kpiStats.dailyPassRevenue.toFixed(2)}
+            </p>
+            <p className="mt-0.5 text-xs text-text-muted">Collected today</p>
           </div>
-          <span className="badge-base badge-accent font-bold">₱{ENTRY_COST}/pass</span>
         </div>
-      </div>
+      </Motion.div>
 
-      {/* ─── Front-Desk Check-in Quick Action Area ─── */}
-      <section className="card-base p-5 sm:p-6 bg-surface shadow-xs">
-        <div className="flex items-center justify-between border-b border-border-subtle pb-3.5 mb-5">
-          <div className="flex items-center gap-2">
-            <HiOutlinePlus className="text-lg text-accent" />
-            <h2 className="text-base font-bold text-text-primary">Record Member Check-in</h2>
+      {/* Dual-Mode Check-In Card */}
+      <Motion.div {...fadeIn(0.08)}>
+        <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3.5">
+            <div className="flex items-center gap-2">
+              <Plus size={18} className="text-accent" aria-hidden="true" />
+              <h2 className="text-base font-bold text-text-primary">Record Member Check-in</h2>
+            </div>
+            <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface-muted px-3 py-1 text-xs font-medium text-text-secondary tabular-nums">
+              {form.subscriptionType === 'daily pass' ? `Walk-in ready · ₱${ENTRY_COST}` : 'Verifies active plan'}
+            </span>
           </div>
-          <span className="text-xs text-text-muted hidden sm:inline">
-            Active registration snapshot applied automatically
-          </span>
-        </div>
 
-        <form onSubmit={handleAddLog} className="space-y-5">
-          {/* Top Row: Member Selector & Category Segmented Control */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Member Selector */}
+          <form noValidate onSubmit={handleAddLog} className="space-y-5">
+            {/* Step A: Category Segmented Cards FIRST */}
             <div>
-              <label htmlFor="member-select" className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                Active Member *
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-2">
+                1. Membership Category <span className="text-danger" aria-hidden="true">*</span>
               </label>
-              <div className="relative">
-                <select
-                  id="member-select"
-                  value={form.clientId}
-                  onChange={(e) => handleClientSelect(e.target.value)}
-                  className="input-base"
-                  required
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  aria-pressed={form.subscriptionType === 'daily pass'}
+                  onClick={() => handleCategorySwitch('daily pass')}
+                  className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                    form.subscriptionType === 'daily pass'
+                      ? 'border-red-500/60 bg-accent-subtle text-text-primary'
+                      : 'border-border-subtle bg-surface-muted/50 text-text-secondary hover:border-border-default'
+                  }`}
                 >
-                  <option value="">Choose an active member...</option>
-                  {clients.map((client) => (
-                    <option key={client.id} value={client.id}>
-                      {client.name} {client.email ? `(${client.email})` : ''}
-                    </option>
-                  ))}
-                </select>
+                  <div>
+                    <p className="text-sm font-bold">Daily Pass</p>
+                    <p className="text-xs text-text-muted tabular-nums">₱{ENTRY_COST} / session</p>
+                  </div>
+                  {form.subscriptionType === 'daily pass' && (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white" aria-hidden="true">
+                      <Check size={12} />
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={form.subscriptionType === 'monthly subscription'}
+                  onClick={() => handleCategorySwitch('monthly subscription')}
+                  className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                    form.subscriptionType === 'monthly subscription'
+                      ? 'border-red-500/60 bg-accent-subtle text-text-primary'
+                      : 'border-border-subtle bg-surface-muted/50 text-text-secondary hover:border-border-default'
+                  }`}
+                >
+                  <div>
+                    <p className="text-sm font-bold">Monthly Subscription</p>
+                    <p className="text-xs text-text-muted">Subscription Plan</p>
+                  </div>
+                  {form.subscriptionType === 'monthly subscription' && (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white" aria-hidden="true">
+                      <Check size={12} />
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Step B: Smart Member Input */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label
+                  htmlFor={isWalkInDailyPass ? 'walkin-member-input' : 'member-select'}
+                  className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted"
+                >
+                  2. {isWalkInDailyPass ? 'Walk-in Guest Name' : 'Registered Member'} <span className="text-danger" aria-hidden="true">*</span>
+                </label>
+
+                {form.subscriptionType === 'daily pass' && (
+                  <div className="inline-flex rounded-lg border border-border-subtle bg-surface-muted p-0.5">
+                    <button
+                      type="button"
+                      aria-pressed={dailyPassMode === 'walkin'}
+                      onClick={() => handleDailyPassModeSwitch('walkin')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        dailyPassMode === 'walkin'
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'text-text-secondary hover:text-text-primary'
+                      }`}
+                    >
+                      <User size={12} aria-hidden="true" />
+                      Walk-in Guest
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={dailyPassMode === 'member'}
+                      onClick={() => handleDailyPassModeSwitch('member')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        dailyPassMode === 'member'
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'text-text-secondary hover:text-text-primary'
+                      }`}
+                    >
+                      <Users size={12} aria-hidden="true" />
+                      Registered Member
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Real-time Member Status Indicator */}
-              {selectedClient && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  {form.subscriptionType === 'monthly subscription' ? (
-                    clientEligibility?.eligible ? (
-                      <span className="badge-base badge-success flex items-center gap-1">
-                        <HiOutlineCheck className="text-sm" />
-                        <span>
-                          Active Monthly Plan
-                          {activeMembershipRecord?.expirationDate
-                            ? ` (valid to ${activeMembershipRecord.expirationDate})`
-                            : ''}
-                        </span>
-                        {isExpiringSoon && (
-                          <span className="ml-1 font-bold underline">Expiring Soon!</span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="badge-base badge-danger flex items-center gap-1">
-                        <HiOutlineExclamationCircle className="text-sm" />
-                        <span>No active membership on {form.date}</span>
-                      </span>
-                    )
-                  ) : (
-                    <span className="badge-base badge-neutral">
-                      Daily Pass · Standard Entry ₱{ENTRY_COST.toFixed(2)}
+              {isWalkInDailyPass ? (
+                <div className="space-y-2">
+                  <input
+                    ref={walkinInputRef}
+                    id="walkin-member-input"
+                    type="text"
+                    maxLength={80}
+                    autoComplete="off"
+                    value={form.memberName}
+                    onChange={(e) => handleChange('memberName', e.target.value)}
+                    placeholder="Enter walk-in guest name (e.g., Juan Dela Cruz)"
+                    className={inputClass}
+                  />
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-[rgba(245,158,11,0.1)] px-3.5 py-2.5 text-xs text-amber-500">
+                    <Info size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Walk-in guest check-ins require enabling optional <code className="font-mono">clientId</code> in <code className="font-mono">createGymLog</code> — switch to <strong>Registered Member</strong> to log right now.
                     </span>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <select
+                    ref={memberSelectRef}
+                    id="member-select"
+                    value={form.clientId}
+                    onChange={(e) => handleClientSelect(e.target.value)}
+                    className={`${inputClass} ${formErrors.member ? 'border-danger focus:ring-danger' : ''}`}
+                    aria-invalid={!!formErrors.member}
+                    aria-describedby={formErrors.member ? 'member-select-error' : undefined}
+                    required
+                  >
+                    <option value="" className="bg-surface text-text-primary">Choose an active member...</option>
+                    {clients.map((client) => (
+                      <option key={client.id} value={client.id} className="bg-surface text-text-primary">
+                        {client.name} {client.email ? `(${client.email})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {formErrors.member ? (
+                    <p id="member-select-error" role="alert" className="mt-1 text-xs text-danger">
+                      {formErrors.member}
+                    </p>
+                  ) : null}
+
+                  {selectedClient && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                      {form.subscriptionType === 'monthly subscription' ? (
+                        clientEligibility?.eligible ? (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
+                              isDark
+                                ? 'bg-[rgba(16,185,129,0.16)] text-emerald-400 border border-emerald-500/25'
+                                : 'bg-[rgba(16,185,129,0.14)] text-emerald-700 border border-emerald-500/20'
+                            }`}
+                          >
+                            <CheckCircle2 size={13} aria-hidden="true" />
+                            <span>
+                              Active Monthly Plan
+                              {activeMembershipRecord?.expirationDate
+                                ? ` (valid to ${formatDisplayDate(activeMembershipRecord.expirationDate)})`
+                                : ''}
+                            </span>
+                            {isExpiringSoon && (
+                              <span className="ml-1 font-bold underline">Expiring Soon!</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
+                              isDark
+                                ? 'bg-[rgba(239,68,68,0.16)] text-red-400 border border-red-500/25'
+                                : 'bg-[rgba(239,68,68,0.12)] text-red-700 border border-red-500/20'
+                            }`}
+                          >
+                            <AlertTriangle size={13} aria-hidden="true" />
+                            <span>No active membership on {formatDisplayDate(form.date)}</span>
+                          </span>
+                        )
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface-muted px-2.5 py-1 font-medium text-text-secondary tabular-nums">
+                          Daily Pass · Standard Entry ₱{ENTRY_COST.toFixed(2)}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Category Segmented Buttons */}
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                Membership Category *
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleChange('subscriptionType', 'daily pass')}
-                  className={`flex flex-col items-center justify-center py-2.5 px-3 rounded-lg border text-xs font-semibold transition-all ${
-                    form.subscriptionType === 'daily pass'
-                      ? 'border-accent bg-accent-subtle text-accent shadow-xs'
-                      : 'border-border-default bg-surface text-text-secondary hover:bg-surface-subtle'
-                  }`}
-                >
-                  <span className="font-bold text-sm">Daily Pass</span>
-                  <span className="opacity-75 text-[11px]">₱70 / session</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleChange('subscriptionType', 'monthly subscription')}
-                  className={`flex flex-col items-center justify-center py-2.5 px-3 rounded-lg border text-xs font-semibold transition-all ${
-                    form.subscriptionType === 'monthly subscription'
-                      ? 'border-accent bg-accent-subtle text-accent shadow-xs'
-                      : 'border-border-default bg-surface text-text-secondary hover:bg-surface-subtle'
-                  }`}
-                >
-                  <span className="font-bold text-sm">Monthly</span>
-                  <span className="opacity-75 text-[11px]">Subscription Plan</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Open Check-in Notice & Quick Checkout */}
-          {openCheckInForSelected && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-center gap-2">
-                <HiOutlineExclamationCircle className="text-lg text-amber-600 dark:text-amber-400 shrink-0" />
-                <span>
-                  <strong>Open Check-in:</strong> {selectedClient?.name || 'This member'} checked in today at{' '}
-                  <strong>{openCheckInForSelected.timeIn || 'earlier'}</strong> without checking out.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleQuickCheckOut(openCheckInForSelected)}
-                className="btn-secondary py-1.5 px-3 text-xs shrink-0 self-start sm:self-auto"
-              >
-                <HiOutlineClock className="text-sm" />
-                <span>Time Out This Entry Now</span>
-              </button>
-            </div>
-          )}
-
-          {/* Ineligible Monthly Membership Override Panel */}
-          {form.subscriptionType === 'monthly subscription' &&
-            selectedClient &&
-            !clientEligibility?.eligible && (
-              <div className="rounded-xl border border-danger-border bg-danger-subtle p-4 space-y-3">
-                <div className="flex items-start gap-2.5 text-danger">
-                  <HiOutlineExclamationCircle className="text-xl shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold text-sm">
-                      Membership Ineligible for Monthly Check-in
-                    </p>
-                    <p className="text-xs opacity-90 mt-0.5 leading-relaxed">
-                      {selectedClient.name} does not hold an active monthly subscription on {form.date}.
-                      To proceed, switch to a Daily Pass or authorize an administrative override.
-                    </p>
-                  </div>
+            {/* Open Check-in Notice & Quick Checkout */}
+            {openCheckInForSelected && (
+              <div className="rounded-xl border border-amber-500/35 bg-[rgba(245,158,11,0.1)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-500">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong>Open Check-in:</strong> {formatOwnerDisplayName(selectedClient?.name)} checked in on{' '}
+                    {formatDisplayDate(openCheckInForSelected.date)} at{' '}
+                    <strong className="tabular-nums">{openCheckInForSelected.timeIn || 'earlier'}</strong> without checking out.
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  disabled={checkingOutId === openCheckInForSelected.id}
+                  onClick={() => handleQuickCheckOut(openCheckInForSelected)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-amber-500 disabled:opacity-50 shrink-0 self-start sm:self-auto"
+                >
+                  <Clock size={13} aria-hidden="true" />
+                  <span>{checkingOutId === openCheckInForSelected.id ? 'Updating...' : 'Time Out This Entry Now'}</span>
+                </button>
+              </div>
+            )}
 
-<div className="flex flex-wrap items-center gap-3 pt-1">
+            {/* Ineligible Monthly Membership Override Panel */}
+            {form.subscriptionType === 'monthly subscription' &&
+              selectedClient &&
+              !clientEligibility?.eligible && (
+                <div className="rounded-xl border border-red-500/35 bg-[rgba(239,68,68,0.08)] p-4 space-y-3">
+                  <div className="flex items-start gap-2.5 text-red-500">
+                    <ShieldAlert size={18} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <p className="font-bold text-sm">Membership Ineligible for Monthly Check-in</p>
+                      <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
+                        {formatOwnerDisplayName(selectedClient.name)} does not hold an active monthly subscription on{' '}
+                        {formatDisplayDate(form.date)}. Switch to a Daily Pass or authorize an administrative override.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => handleChange('subscriptionType', 'daily pass')}
-                      className="btn-secondary text-xs py-1.5 px-3"
+                      onClick={() => handleCategorySwitch('daily pass')}
+                      className="rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
                     >
-                      Switch to Daily Pass (₱70.00)
+                      Switch to Daily Pass (₱{ENTRY_COST.toFixed(2)})
                     </button>
 
                     {!form.membershipOverride ? (
                       <button
                         type="button"
                         onClick={() =>
-                          setOverrideModal({ open: true, reason: '', context: 'create' })
+                          setOverrideModal({ open: true, reason: '', error: '', context: 'create' })
                         }
-                        className="btn-secondary text-xs py-1.5 px-3 border-warning text-warning hover:bg-warning-subtle"
+                        className="rounded-lg border border-amber-500/40 bg-[rgba(245,158,11,0.1)] px-3 py-1.5 text-xs font-semibold text-amber-500 transition-colors hover:bg-[rgba(245,158,11,0.18)]"
                       >
                         Authorize Admin Override
                       </button>
@@ -870,7 +1359,7 @@ const editEligibility = useMemo(() => {
                             membershipOverrideReason: '',
                           }))
                         }
-                        className="btn-ghost text-xs py-1.5 px-3 text-danger hover:bg-danger-subtle"
+                        className="rounded-lg border border-red-500/35 px-3 py-1.5 text-xs font-semibold text-red-500 transition-colors hover:bg-[rgba(239,68,68,0.14)]"
                       >
                         Remove Override
                       </button>
@@ -878,16 +1367,19 @@ const editEligibility = useMemo(() => {
                   </div>
 
                   {form.membershipOverride && (
-                    <div className="pt-2 border-t border-danger-border/60">
-                      <label className="block text-xs font-semibold text-danger mb-1">
+                    <div className="pt-2 border-t border-red-500/20">
+                      <label htmlFor="create-override-reason" className="block text-xs font-semibold text-red-500 mb-1">
                         Mandatory Override Reason *
                       </label>
                       <input
+                        ref={overrideInputRef}
+                        id="create-override-reason"
                         type="text"
+                        maxLength={200}
                         value={form.membershipOverrideReason}
                         onChange={(e) => handleChange('membershipOverrideReason', e.target.value)}
                         placeholder="e.g. Payment pending at counter, Manager guest pass, Trial session"
-                        className="input-base text-xs bg-surface"
+                        className={`${inputClass} text-xs`}
                         required
                       />
                       <p className="text-[11px] text-text-muted mt-1">
@@ -895,664 +1387,1054 @@ const editEligibility = useMemo(() => {
                       </p>
                     </div>
                   )}
-              </div>
-            )}
+                  {formErrors.override ? (
+                    <p role="alert" className="text-xs text-danger">
+                      {formErrors.override}
+                    </p>
+                  ) : null}
+                </div>
+              )}
 
-          {/* Date & Time Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Date */}
-            <div>
-              <label htmlFor="checkin-date" className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1">
-                Date *
-              </label>
-              <input
-                id="checkin-date"
-                type="date"
-                value={form.date}
-                onChange={(e) => handleChange('date', e.target.value)}
-                className="input-base calendar-icon-white"
-                required
-              />
-            </div>
-
-            {/* Time In with 'Now' button */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="checkin-timein" className="block text-xs font-semibold uppercase tracking-wider text-text-muted">
-                  Time In
+            {/* Step C: Date & Time Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="checkin-date" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1">
+                  Date <span className="text-danger" aria-hidden="true">*</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={handleSetTimeInNow}
-                  className="text-[11px] font-semibold text-accent hover:underline"
-                >
-                  Set Now
-                </button>
+                <input
+                  ref={dateInputRef}
+                  id="checkin-date"
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => handleChange('date', e.target.value)}
+                  className={`${inputClass} ${formErrors.date ? 'border-danger focus:ring-danger' : ''}`}
+                  aria-invalid={!!formErrors.date}
+                  aria-describedby={formErrors.date ? 'checkin-date-error' : undefined}
+                  required
+                />
+                {formErrors.date ? (
+                  <p id="checkin-date-error" role="alert" className="mt-1 text-xs text-danger">
+                    {formErrors.date}
+                  </p>
+                ) : null}
               </div>
-              <input
-                id="checkin-timein"
-                type="time"
-                value={form.timeIn}
-                onChange={(e) => handleChange('timeIn', e.target.value)}
-                placeholder="--:--"
-                className="input-base"
-              />
-            </div>
 
-            {/* Time Out with 'Now' button */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="checkin-timeout" className="block text-xs font-semibold uppercase tracking-wider text-text-muted">
-                  Time Out (Optional)
-                </label>
-                <button
-                  type="button"
-                  onClick={handleSetTimeOutNow}
-                  className="text-[11px] font-semibold text-accent hover:underline"
-                >
-                  Set Now
-                </button>
-              </div>
-              <input
-                id="checkin-timeout"
-                type="time"
-                value={form.timeOut}
-                onChange={(e) => handleChange('timeOut', e.target.value)}
-                placeholder="--:--"
-                className="input-base"
-              />
-            </div>
-          </div>
-
-          {/* Form Actions */}
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={
-                saving ||
-                !form.clientId ||
-                (form.subscriptionType === 'monthly subscription' &&
-                  !clientEligibility?.eligible &&
-                  (!form.membershipOverride || !form.membershipOverrideReason.trim()))
-              }
-              className="btn-primary w-full sm:w-auto px-6"
-            >
-              <HiOutlinePlus className="text-base" />
-              <span>{saving ? 'Recording Check-in...' : 'Check In Member'}</span>
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* ─── Attendance Log Table & Cards ─── */}
-      <section className="card-base p-5 sm:p-6 bg-surface shadow-xs space-y-4">
-        {/* Controls Bar: Search, Filters, Tabs */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'all', label: 'All' },
-              { id: 'present', label: `In Gym (${kpiStats.currentlyInGym})` },
-              { id: 'completed', label: 'Completed' },
-              { id: 'pending', label: 'Pending Approval' },
-              { id: 'voided', label: 'Voided' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  statusFilter === tab.id
-                    ? 'bg-accent text-accent-contrast shadow-xs'
-                    : 'text-text-secondary hover:bg-surface-subtle hover:text-text-primary'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            {/* Category Filter */}
-            <div className="relative sm:w-44">
-              <HiOutlineFilter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={16} />
-              <select
-                value={subscriptionFilter}
-                onChange={(e) => setSubscriptionFilter(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-surface border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-              >
-                {SUBSCRIPTION_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Search Input */}
-            <div className="relative sm:w-64">
-              <HiOutlineSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={16} />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search member, date..."
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-surface border border-border-subtle text-text-primary focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Loading State */}
-        {loading ? (
-          <div className="flex items-center justify-center h-48">
-            <div className="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent" />
-          </div>
-        ) : filteredLogs.length === 0 ? (
-          <div className="p-12 text-center text-text-muted">
-            <HiOutlineInformationCircle className="mx-auto text-3xl mb-2 opacity-50" />
-            <p className="font-semibold text-sm">No matching attendance records found.</p>
-            <p className="text-xs mt-1">Try adjusting your filters or search keywords.</p>
-          </div>
-        ) : (
-          <>
-            {/* ─── Mobile View (< md): Responsive Card List ─── */}
-            <div className="block md:hidden space-y-3">
-              {filteredLogs.map((log) => {
-                const isVoid = log.status === 'void';
-                const isOpen = !isVoid && log.timeIn && !log.timeOut;
-                const isEditing = editingId === log.id;
-
-                return (
-                  <div
-                    key={log.id}
-                    className={`card-base p-4 border transition-all ${
-                      isVoid
-                        ? 'opacity-60 bg-surface-subtle border-border-subtle'
-                        : isOpen
-                        ? 'border-emerald-500/40 bg-emerald-500/5'
-                        : 'bg-surface'
-                    }`}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="checkin-timein" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                    Time In
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleChange('timeIn', getCurrentTimeStr())}
+                    className="text-[11px] font-semibold text-accent hover:underline"
                   >
-                    {isEditing ? (
-                      /* Mobile Card Inline Edit */
-                      <div className="space-y-3">
-                        <p className="text-xs font-bold uppercase tracking-wider text-accent">
-                          Editing {log.memberName}
-                        </p>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="text-[11px] font-semibold text-text-muted">Category</label>
-                            <select
-                              value={editForm.subscriptionType}
-                              onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
-                              className="input-base text-xs py-1.5"
-                            >
-                              {SUBSCRIPTION_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="text-[11px] font-semibold text-text-muted">Date</label>
-                            <input
-                              type="date"
-                              value={editForm.date}
-                              onChange={(e) => handleEditChange('date', e.target.value)}
-                              className="input-base text-xs py-1.5 calendar-icon-white"
-                            />
-                          </div>
-                        </div>
+                    Set Now
+                  </button>
+                </div>
+                <input
+                  id="checkin-timein"
+                  type="time"
+                  value={form.timeIn}
+                  onChange={(e) => handleChange('timeIn', e.target.value)}
+                  className={inputClass}
+                />
+              </div>
 
-{editForm.subscriptionType === 'monthly subscription' && editingLog && (
-                            <p className={`text-[11px] font-medium ${editEligibility?.eligible ? 'text-success' : 'text-danger'}`}>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="checkin-timeout" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                    Time Out (Optional)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleChange('timeOut', getCurrentTimeStr())}
+                    className="text-[11px] font-semibold text-accent hover:underline"
+                  >
+                    Set Now
+                  </button>
+                </div>
+                <input
+                  id="checkin-timeout"
+                  type="time"
+                  value={form.timeOut}
+                  onChange={(e) => handleChange('timeOut', e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end pt-2">
+              <button
+                type="submit"
+                disabled={
+                  saving ||
+                  isWalkInDailyPass ||
+                  !form.clientId ||
+                  (form.subscriptionType === 'monthly subscription' &&
+                    !clientEligibility?.eligible &&
+                    (!form.membershipOverride || !form.membershipOverrideReason.trim()))
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-red-600/20 transition-colors hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>{saving ? 'Recording Check-in...' : 'Check In Member'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      </Motion.div>
+
+      {/* Attendance Log Card */}
+      <Motion.div {...fadeIn(0.12)}>
+        <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
+          {/* Toolbar Row */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-muted p-1 border border-border-subtle overflow-visible">
+              {[
+                { id: 'active', label: 'All Active', count: statusCounts.active },
+                { id: 'present', label: 'In Gym', count: statusCounts.present },
+                { id: 'completed', label: 'Completed', count: statusCounts.completed },
+                { id: 'pending', label: 'Pending', count: statusCounts.pending },
+                { id: 'approved', label: 'Approved', count: statusCounts.approved },
+                { id: 'voided', label: 'Voided', count: statusCounts.voided },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={statusFilter === tab.id}
+                  onClick={() => {
+                    setStatusFilter(tab.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`shrink-0 whitespace-nowrap leading-normal rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                    statusFilter === tab.id
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
+                <select
+                  aria-label="Filter by subscription category"
+                  value={subscriptionFilter}
+                  onChange={(e) => {
+                    setSubscriptionFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
+                >
+                  {SUBSCRIPTION_FILTER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="relative flex-1 sm:w-60 sm:flex-none">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={15} aria-hidden="true" />
+                <input
+                  type="text"
+                  aria-label="Search attendance logs"
+                  maxLength={80}
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Search member, date..."
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
+                />
+                {searchTerm ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setCurrentPage(1);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="hidden md:inline-flex rounded-xl border border-border-subtle bg-surface-muted p-1">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'table'}
+                  aria-label="Table view"
+                  onClick={() => setViewMode('table')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    viewMode === 'table' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <List size={14} aria-hidden="true" />
+                  Table
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'cards'}
+                  aria-label="Cards view"
+                  onClick={() => setViewMode('cards')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    viewMode === 'cards' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <LayoutGrid size={14} aria-hidden="true" />
+                  Cards
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Manager Batch Approval Bar */}
+          {!lockdownActive && visiblePendingLogs.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-[rgba(16,185,129,0.08)] px-4 py-2.5">
+              <p className="text-xs font-medium text-text-primary tabular-nums">
+                <strong className="font-semibold">{visiblePendingLogs.length}</strong> pending check-{visiblePendingLogs.length === 1 ? 'in' : 'ins'} in current view
+              </p>
+              <button
+                type="button"
+                disabled={bulkApproving}
+                onClick={handleBulkApproveVisible}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-surface px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-[rgba(16,185,129,0.14)] disabled:opacity-50"
+              >
+                <CheckCheck size={14} aria-hidden="true" />
+                <span>{bulkApproving ? 'Approving...' : `Approve All Visible (${visiblePendingLogs.length})`}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Content */}
+          {loading ? (
+            <div className="flex items-center justify-center h-48">
+              <div className="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent" />
+            </div>
+          ) : filteredLogs.length === 0 ? (
+            <div className="p-12 text-center text-text-muted">
+              <Info size={30} className="mx-auto mb-2 opacity-60" aria-hidden="true" />
+              {statusFilter === 'active' && statusCounts.active === 0 && statusCounts.voided > 0 ? (
+                <>
+                  <p className="font-semibold text-sm text-text-primary">No active attendance records yet.</p>
+                  <p className="text-xs mt-1 mb-4 tabular-nums">
+                    {statusCounts.voided} voided {statusCounts.voided === 1 ? 'entry is' : 'entries are'} stored under the Voided tab.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('voided');
+                      setCurrentPage(1);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border-default bg-surface px-4 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    View Voided Entries
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-sm text-text-primary">No matching attendance records found.</p>
+                  <p className="text-xs mt-1">Try adjusting your filters or search keywords.</p>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Cards View (Mobile or Desktop Cards mode) */}
+              <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
+                {paginatedLogs.map((log) => {
+                  const isVoid = log.status === 'void';
+                  const isOpen = !isVoid && log.timeIn && !log.timeOut;
+                  const isEditing = editingId === log.id;
+                  const duration = computeSessionDuration(log.timeIn, log.timeOut);
+
+                  return (
+                    <div
+                      key={log.id}
+                      className={`rounded-2xl border p-4 flex flex-col h-full transition-colors ${
+                        isVoid
+                          ? 'opacity-65 bg-surface-muted/40 border-border-subtle'
+                          : isOpen
+                            ? 'border-emerald-500/35 bg-[rgba(16,185,129,0.04)]'
+                            : 'bg-surface-muted/50 border-border-subtle'
+                      }`}
+                    >
+                      {isEditing ? (
+                        <div className="space-y-3">
+                          <p className="text-xs font-bold uppercase tracking-wider text-accent">
+                            Editing {formatOwnerDisplayName(log.memberName)}
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[11px] font-semibold text-text-muted">Category</label>
+                              <select
+                                value={editForm.subscriptionType}
+                                onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
+                                className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                              >
+                                {SUBSCRIPTION_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-text-muted">Date</label>
+                              <input
+                                type="date"
+                                value={editForm.date}
+                                onChange={(e) => handleEditChange('date', e.target.value)}
+                                className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                              />
+                            </div>
+                          </div>
+
+                          {editForm.subscriptionType === 'monthly subscription' && editingLog && (
+                            <p className={`text-[11px] font-medium ${editEligibility?.eligible ? 'text-emerald-500' : 'text-red-500'}`}>
                               {editEligibility?.eligible
                                 ? 'Eligible: active monthly membership on this date.'
-                                : `Ineligible: no active monthly membership on ${editForm.date || 'selected date'}. Override required.`}
+                                : `Ineligible: no active monthly membership on ${formatDisplayDate(editForm.date)}. Override required.`}
                             </p>
                           )}
 
-                         <div className="grid grid-cols-2 gap-2">
-                           <div>
-                             <label className="text-[11px] font-semibold text-text-muted">Time In</label>
-                            <input
-                              type="time"
-                              value={editForm.timeIn}
-                              onChange={(e) => handleEditChange('timeIn', e.target.value)}
-                              className="input-base text-xs py-1.5"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-[11px] font-semibold text-text-muted">Time Out</label>
-                            <input
-                              type="time"
-                              value={editForm.timeOut}
-                              onChange={(e) => handleEditChange('timeOut', e.target.value)}
-                              className="input-base text-xs py-1.5"
-                            />
-                          </div>
-                        </div>
-
-<div>
-                           <label className="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                             {!editForm.membershipOverride ? (
-                               <button
-                                 type="button"
-                                 onClick={() =>
-                                   setOverrideModal({ open: true, reason: '', context: 'edit' })
-                                 }
-                                 className="btn-secondary text-xs py-1 px-2"
-                               >
-                                 Authorize Override
-                               </button>
-                             ) : (
-                               <button
-                                 type="button"
-                                 onClick={() => {
-                                   handleEditChange('membershipOverride', false);
-                                   handleEditChange('membershipOverrideReason', '');
-                                 }}
-                                 className="btn-ghost text-xs py-1 px-2 text-danger"
-                               >
-                                 Remove Override
-                               </button>
-                             )}
-                           </label>
-                           {editForm.membershipOverride && (
-                             <input
-                               type="text"
-                               value={editForm.membershipOverrideReason}
-                               onChange={(e) => handleEditChange('membershipOverrideReason', e.target.value)}
-                               placeholder="Override reason *"
-                               className="input-base text-xs mt-1.5"
-                               required
-                             />
-                           )}
-                         </div>
-
-                        <div className="flex gap-2 pt-1">
-                          <button
-                            type="button"
-                            disabled={updating}
-                            onClick={() => handleEditSave(log.id)}
-                            className="btn-primary text-xs py-1.5 flex-1"
-                          >
-                            <HiOutlineCheck />
-                            <span>Save</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={updating}
-                            onClick={handleEditCancel}
-                            className="btn-secondary text-xs py-1.5 flex-1"
-                          >
-                            <HiOutlineX />
-                            <span>Cancel</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      /* Mobile Card Standard View */
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="font-bold text-sm text-text-primary">
-                              {log.memberName}
-                            </p>
-                            <p className="text-xs text-text-muted mt-0.5">
-                              {log.date} · {getSubscriptionLabel(log.subscriptionType)}
-                            </p>
-                          </div>
-
-                          {/* Status Badge */}
-                          {isVoid ? (
-                            <span className="badge-base badge-danger">Voided</span>
-                          ) : isOpen ? (
-                            <span className="badge-base badge-success flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              <span>In Gym</span>
-                            </span>
-                          ) : (
-                            <span className="badge-base badge-neutral">Completed</span>
-                          )}
-                        </div>
-
-                        {/* Times & Check-out Action */}
-                        <div className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-surface-subtle">
-                          <div className="flex items-center gap-3">
-                            <span>
-                              <strong className="text-text-muted">In:</strong> {log.timeIn || '—'}
-                            </span>
-                            <span>
-                              <strong className="text-text-muted">Out:</strong> {log.timeOut || '—'}
-                            </span>
-                          </div>
-
-                          {isOpen && !lockdownActive && (
-                            <button
-                              type="button"
-                              onClick={() => handleQuickCheckOut(log)}
-                              className="text-[11px] font-bold text-emerald-600 hover:underline dark:text-emerald-400"
-                            >
-                              Check Out
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Override note if applicable */}
-                        {log.membershipOverride && (
-                          <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 p-1.5 rounded-md">
-                            <strong>Override:</strong> {log.membershipOverrideReason || 'Authorized'}
-                          </div>
-                        )}
-
-                        {/* Card Actions & Approval */}
-                        <div className="flex items-center justify-between pt-1 border-t border-border-subtle text-xs">
-                          <label className="flex items-center gap-1.5 text-text-secondary cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={!!log.approved}
-                              disabled={isVoid || approvingId === log.id}
-                              onChange={() => handleApprovalToggle(log)}
-                              className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent"
-                            />
-                            <span>{log.approved ? 'Approved' : 'Pending'}</span>
-                          </label>
-
-                          {!lockdownActive && !isVoid && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleEditStart(log)}
-                                className="btn-secondary py-1 px-2.5 text-xs"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteClick(log)}
-                                className="btn-ghost text-danger hover:bg-danger-subtle py-1 px-2 text-xs"
-                              >
-                                Void
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* ─── Desktop View (>= md): Scan-Friendly Table with Sticky Header ─── */}
-            <div className="hidden md:block overflow-x-auto rounded-xl border border-border-subtle">
-              <table className="w-full text-sm text-left border-collapse">
-                <thead className="sticky top-0 bg-surface-subtle text-text-muted border-b border-border-subtle text-xs uppercase tracking-wider select-none z-10">
-                  <tr>
-                    <th className="py-3 px-4 font-semibold w-12 text-center">Appr</th>
-                    <th className="py-3 px-4 font-semibold w-28">Status</th>
-                    <th className="py-3 px-4 font-semibold">Member Name</th>
-                    <th className="py-3 px-4 font-semibold">Category</th>
-                    <th className="py-3 px-4 font-semibold">Date</th>
-                    <th className="py-3 px-4 font-semibold">Time In</th>
-                    <th className="py-3 px-4 font-semibold">Time Out</th>
-                    {!lockdownActive && (
-                      <th className="py-3 px-4 font-semibold text-right w-36">Actions</th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-subtle bg-surface">
-                  {filteredLogs.map((log) => {
-                    const isVoid = log.status === 'void';
-                    const isOpen = !isVoid && log.timeIn && !log.timeOut;
-                    const isEditing = editingId === log.id;
-
-                    return (
-                      <tr
-                        key={log.id}
-                        className={`transition-colors ${
-                          isVoid
-                            ? 'opacity-60 bg-surface-subtle/50'
-                            : isOpen
-                            ? 'bg-emerald-500/5 hover:bg-emerald-500/10'
-                            : 'hover:bg-surface-subtle/70'
-                        }`}
-                      >
-                        {/* Approval Checkbox */}
-                        <td className="py-3 px-4 text-center">
-                          <input
-                            type="checkbox"
-                            checked={!!log.approved}
-                            disabled={
-                              isVoid ||
-                              approvingId === log.id ||
-                              deletingId === log.id ||
-                              (updating && isEditing)
-                            }
-                            onChange={() => handleApprovalToggle(log)}
-                            className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent cursor-pointer"
-                          />
-                        </td>
-
-                        {/* Status Badge */}
-                        <td className="py-3 px-4">
-                          {isVoid ? (
-                            <span className="badge-base badge-danger">Voided</span>
-                          ) : isOpen ? (
-                            <span className="badge-base badge-success flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              <span>In Gym</span>
-                            </span>
-                          ) : (
-                            <span className="badge-base badge-neutral">Completed</span>
-                          )}
-                        </td>
-
-                        {/* Member Name */}
-                        <td className="py-3 px-4 font-bold text-text-primary">
-                          {log.memberName}
-                        </td>
-
-                        {/* Category & Override Note */}
-                        <td className="py-3 px-4">
-{isEditing ? (
-                             <div className="space-y-1">
-                               <select
-                                 value={editForm.subscriptionType}
-                                 onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
-                                 className="input-base text-xs py-1.5"
-                               >
-                                 {SUBSCRIPTION_OPTIONS.map((opt) => (
-                                   <option key={opt.value} value={opt.value}>
-                                     {opt.label}
-                                   </option>
-                                 ))}
-                               </select>
-                               {editForm.subscriptionType === 'monthly subscription' && (
-                                 <p className={`text-[10px] font-medium ${editEligibility?.eligible ? 'text-success' : 'text-danger'}`}>
-                                   {editEligibility?.eligible
-                                     ? 'Eligible on selected date'
-                                     : 'Ineligible; override required'}
-                                 </p>
-                               )}
-                             </div>
-                           ) : (
+                          <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <span>{getSubscriptionLabel(log.subscriptionType)}</span>
-                              {log.membershipOverride && (
-                                <span
-                                  className="ml-2 badge-base badge-warning text-[10px]"
-                                  title={log.membershipOverrideReason || 'Override'}
-                                >
-                                  Override
-                                </span>
-                              )}
+                              <label className="text-[11px] font-semibold text-text-muted">Time In</label>
+                              <input
+                                type="time"
+                                value={editForm.timeIn}
+                                onChange={(e) => handleEditChange('timeIn', e.target.value)}
+                                className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                              />
                             </div>
-                          )}
-                        </td>
+                            <div>
+                              <label className="text-[11px] font-semibold text-text-muted">Time Out</label>
+                              <input
+                                type="time"
+                                value={editForm.timeOut}
+                                onChange={(e) => handleEditChange('timeOut', e.target.value)}
+                                className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                              />
+                            </div>
+                          </div>
 
-                        {/* Date */}
-                        <td className="py-3 px-4 text-text-secondary whitespace-nowrap">
-                          {isEditing ? (
-                            <input
-                              type="date"
-                              value={editForm.date}
-                              onChange={(e) => handleEditChange('date', e.target.value)}
-                              className="input-base text-xs py-1.5 calendar-icon-white"
-                            />
-                          ) : (
-                            log.date || '—'
-                          )}
-                        </td>
+                          <div>
+                            {!editForm.membershipOverride ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOverrideModal({ open: true, reason: '', error: '', context: 'edit' })
+                                }
+                                className="rounded-lg border border-amber-500/40 bg-[rgba(245,158,11,0.1)] px-2.5 py-1 text-xs font-semibold text-amber-500"
+                              >
+                                Authorize Override
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleEditChange('membershipOverride', false);
+                                  handleEditChange('membershipOverrideReason', '');
+                                }}
+                                className="rounded-lg border border-red-500/35 px-2.5 py-1 text-xs font-semibold text-red-500"
+                              >
+                                Remove Override
+                              </button>
+                            )}
+                            {editForm.membershipOverride && (
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={editForm.membershipOverrideReason}
+                                onChange={(e) => handleEditChange('membershipOverrideReason', e.target.value)}
+                                placeholder="Override reason *"
+                                className="mt-1.5 w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                                required
+                              />
+                            )}
+                          </div>
 
-                        {/* Time In */}
-                        <td className="py-3 px-4 text-text-secondary font-mono text-xs">
-                          {isEditing ? (
-                            <input
-                              type="time"
-                              value={editForm.timeIn}
-                              onChange={(e) => handleEditChange('timeIn', e.target.value)}
-                              className="input-base text-xs py-1.5"
-                            />
-                          ) : (
-                            log.timeIn || '—'
-                          )}
-                        </td>
-
-                        {/* Time Out with Quick Check-out button if open */}
-                        <td className="py-3 px-4 text-text-secondary font-mono text-xs">
-                          {isEditing ? (
-                            <input
-                              type="time"
-                              value={editForm.timeOut}
-                              onChange={(e) => handleEditChange('timeOut', e.target.value)}
-                              className="input-base text-xs py-1.5"
-                            />
-                          ) : isOpen && !lockdownActive ? (
+                          <div className="flex gap-2 pt-1">
                             <button
                               type="button"
-                              onClick={() => handleQuickCheckOut(log)}
-                              className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-xs font-semibold hover:bg-emerald-500/25 transition-colors"
-                              title="Set current time as checkout"
+                              disabled={updating}
+                              onClick={() => handleEditSave(log.id)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                             >
-                              <HiOutlineClock className="text-xs" />
-                              <span>Check Out</span>
+                              <Check size={14} aria-hidden="true" />
+                              <span>Save</span>
                             </button>
-                          ) : (
-                            log.timeOut || '—'
-                          )}
-                        </td>
+                            <button
+                              type="button"
+                              disabled={updating}
+                              onClick={handleEditCancel}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-secondary"
+                            >
+                              <X size={14} aria-hidden="true" />
+                              <span>Cancel</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-xs font-bold text-accent tabular-nums">
+                                {getInitials(log.memberName)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="font-semibold text-sm text-text-primary truncate">
+                                    {formatOwnerDisplayName(log.memberName)}
+                                  </p>
+                                  {!log.clientId && (
+                                    <span className="rounded-full bg-surface border border-border-subtle px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
+                                      Walk-in
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-text-muted tabular-nums">
+                                  {formatDisplayDate(log.date)} · {getSubscriptionLabel(log.subscriptionType)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="shrink-0">{statusBadge(isVoid, isOpen)}</div>
+                          </div>
 
-                        {/* Actions */}
-                        {!lockdownActive && (
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            {isEditing ? (
-                              <div className="flex items-center justify-end gap-1.5">
+                          <div className="mt-3 flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-surface border border-border-subtle tabular-nums">
+                            <div className="flex items-center gap-3">
+                              <span><strong className="text-text-muted">In:</strong> {log.timeIn || '—'}</span>
+                              <span><strong className="text-text-muted">Out:</strong> {log.timeOut || '—'}</span>
+                              {duration && <span className="text-text-muted">({duration})</span>}
+                            </div>
+
+                            {isOpen && !lockdownActive && (
+                              <button
+                                type="button"
+                                disabled={checkingOutId === log.id}
+                                onClick={() => handleQuickCheckOut(log)}
+                                className="text-[11px] font-bold text-emerald-600 hover:underline disabled:opacity-50"
+                              >
+                                {checkingOutId === log.id ? 'Saving...' : 'Check Out'}
+                              </button>
+                            )}
+                          </div>
+
+                          {log.membershipOverride && (
+                            <div className="mt-2 text-[11px] text-amber-500 bg-[rgba(245,158,11,0.1)] border border-amber-500/25 px-2.5 py-1.5 rounded-lg">
+                              <strong>Override:</strong> {log.membershipOverrideReason || 'Authorized'}
+                            </div>
+                          )}
+
+                          <div className="mt-auto pt-3 flex items-center justify-between border-t border-border-subtle text-xs">
+                            <label className="flex items-center gap-1.5 text-text-secondary cursor-pointer">
+                              <input
+                                type="checkbox"
+                                aria-label={`Approve check-in for ${log.memberName}`}
+                                checked={!!log.approved}
+                                disabled={isVoid || approvingId === log.id || bulkApproving}
+                                onChange={() => handleApprovalToggle(log)}
+                                className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent"
+                              />
+                              <span>{log.approved ? 'Approved' : 'Pending'}</span>
+                            </label>
+
+                            {!lockdownActive && !isVoid && (
+                              <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={updating}
-                                  onClick={() => handleEditSave(log.id)}
-                                  className="btn-primary text-xs py-1 px-2.5"
+                                  aria-label={`Edit ${log.memberName}`}
+                                  onClick={() => handleEditStart(log)}
+                                  className="p-1.5 rounded-lg border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent"
                                 >
-                                  <HiOutlineCheck size={14} />
-                                  <span>{updating ? 'Saving...' : 'Save'}</span>
+                                  <Pencil size={14} aria-hidden="true" />
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={updating}
-                                  onClick={handleEditCancel}
-                                  className="btn-secondary text-xs py-1 px-2.5"
+                                  aria-label={`Void ${log.memberName}`}
+                                  onClick={() => handleDeleteClick(log)}
+                                  className="p-1.5 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 hover:bg-[rgba(239,68,68,0.16)]"
                                 >
-                                  <HiOutlineX size={14} />
-                                  <span>Cancel</span>
+                                  <Ban size={14} aria-hidden="true" />
                                 </button>
                               </div>
-                            ) : (
-                              <div className="flex items-center justify-end gap-1.5">
-                                {!isVoid && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleEditStart(log)}
-                                    className="btn-secondary text-xs py-1 px-2.5"
-                                  >
-                                    <HiOutlinePencil size={13} />
-                                    <span>Edit</span>
-                                  </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className={`${viewMode === 'table' ? 'hidden md:block' : 'hidden'} overflow-x-auto`}>
+                <table className="w-full text-sm text-left">
+                  <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
+                    <tr>
+                      <th className="px-3 py-3.5 text-center w-12">Appr</th>
+                      <th className="px-3 py-3.5 text-center">Status</th>
+                      <th className="px-3 py-3.5 text-left">Member</th>
+                      <th className="px-3 py-3.5 text-center">Category</th>
+                      <th className="px-3 py-3.5 text-center">Date</th>
+                      <th className="px-3 py-3.5 text-center">Time In</th>
+                      <th className="px-3 py-3.5 text-center">Time Out</th>
+                      <th className="px-3 py-3.5 text-center">Duration</th>
+                      {!lockdownActive && (
+                        <th className="px-3 py-3.5 text-right">Actions</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedLogs.map((log) => {
+                      const isVoid = log.status === 'void';
+                      const isOpen = !isVoid && log.timeIn && !log.timeOut;
+                      const isEditing = editingId === log.id;
+                      const duration = computeSessionDuration(log.timeIn, log.timeOut);
+
+                      return (
+                        <tr
+                          key={log.id}
+                          className={`border-b border-border-subtle/50 transition-colors ${
+                            isVoid
+                              ? 'opacity-65 bg-surface-muted/30'
+                              : isOpen
+                                ? 'bg-[rgba(16,185,129,0.04)] hover:bg-[rgba(16,185,129,0.08)]'
+                                : 'hover:bg-surface-muted/50'
+                          }`}
+                        >
+                          <td className="px-3 py-3.5 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Approve check-in for ${log.memberName}`}
+                              checked={!!log.approved}
+                              disabled={
+                                isVoid ||
+                                approvingId === log.id ||
+                                deletingId === log.id ||
+                                bulkApproving ||
+                                (updating && isEditing)
+                              }
+                              onChange={() => handleApprovalToggle(log)}
+                              className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent cursor-pointer"
+                            />
+                          </td>
+
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                            {statusBadge(isVoid, isOpen)}
+                          </td>
+
+                          <td className="px-3 py-3.5 text-left whitespace-nowrap">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-xs font-bold text-accent tabular-nums">
+                                {getInitials(log.memberName)}
+                              </span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-semibold text-text-primary truncate max-w-[190px]">
+                                  {formatOwnerDisplayName(log.memberName)}
+                                </span>
+                                {!log.clientId && (
+                                  <span className="rounded-full bg-surface-muted border border-border-subtle px-2 py-0.5 text-[10px] font-medium text-text-muted">
+                                    Walk-in
+                                  </span>
                                 )}
-                                {!isVoid && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteClick(log)}
-                                    className="btn-ghost text-danger hover:bg-danger-subtle text-xs py-1 px-2"
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                            {isEditing ? (
+                              <div className="space-y-1 text-left">
+                                <select
+                                  value={editForm.subscriptionType}
+                                  onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
+                                  className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
+                                >
+                                  {SUBSCRIPTION_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                {editForm.subscriptionType === 'monthly subscription' && (
+                                  <p className={`text-[10px] font-medium ${editEligibility?.eligible ? 'text-emerald-500' : 'text-red-500'}`}>
+                                    {editEligibility?.eligible ? 'Eligible on date' : 'Override required'}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+                                  {isDailyPass(log.subscriptionType) ? 'Daily Pass' : 'Monthly'}
+                                </span>
+                                {log.membershipOverride && (
+                                  <span
+                                    className="inline-flex rounded-full bg-[rgba(245,158,11,0.14)] border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-500"
+                                    title={log.membershipOverrideReason || 'Override'}
                                   >
-                                    <HiOutlineTrash size={13} />
-                                    <span>Void</span>
-                                  </button>
+                                    Override
+                                  </span>
                                 )}
                               </div>
                             )}
                           </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </section>
 
-      {/* ─── Override Confirmation Modal ─── */}
-      {overrideModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="card-base w-full max-w-md space-y-4 bg-surface p-5 shadow-lg">
-            <h3 className="text-base font-bold text-text-primary">Confirm Membership Override</h3>
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap tabular-nums text-text-primary">
+                            {isEditing ? (
+                              <input
+                                type="date"
+                                value={editForm.date}
+                                onChange={(e) => handleEditChange('date', e.target.value)}
+                                className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
+                              />
+                            ) : (
+                              formatDisplayDate(log.date)
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap tabular-nums text-text-primary">
+                            {isEditing ? (
+                              <input
+                                type="time"
+                                value={editForm.timeIn}
+                                onChange={(e) => handleEditChange('timeIn', e.target.value)}
+                                className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
+                              />
+                            ) : (
+                              log.timeIn || '—'
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap tabular-nums text-text-primary">
+                            {isEditing ? (
+                              <input
+                                type="time"
+                                value={editForm.timeOut}
+                                onChange={(e) => handleEditChange('timeOut', e.target.value)}
+                                className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
+                              />
+                            ) : isOpen && !lockdownActive ? (
+                              <button
+                                type="button"
+                                disabled={checkingOutId === log.id}
+                                onClick={() => handleQuickCheckOut(log)}
+                                title="Set current time as checkout"
+                                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-[rgba(16,185,129,0.12)] px-2.5 py-0.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-[rgba(16,185,129,0.2)] disabled:opacity-50"
+                              >
+                                <Clock size={12} aria-hidden="true" />
+                                <span>{checkingOutId === log.id ? 'Saving...' : 'Check Out'}</span>
+                              </button>
+                            ) : (
+                              log.timeOut || '—'
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3.5 text-center whitespace-nowrap tabular-nums text-xs text-text-secondary">
+                            {duration || '—'}
+                          </td>
+
+                          {!lockdownActive && (
+                            <td className="px-3 py-3.5 text-right whitespace-nowrap">
+                              {isEditing ? (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {!editForm.membershipOverride ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOverrideModal({ open: true, reason: '', error: '', context: 'edit' })
+                                      }
+                                      title="Authorize override"
+                                      className="rounded-lg border border-amber-500/35 bg-[rgba(245,158,11,0.1)] px-2 py-1 text-xs font-semibold text-amber-500"
+                                    >
+                                      Override
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    disabled={updating}
+                                    onClick={() => handleEditSave(log.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                                  >
+                                    <Check size={13} aria-hidden="true" />
+                                    <span>{updating ? 'Saving...' : 'Save'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={updating}
+                                    onClick={handleEditCancel}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary"
+                                  >
+                                    <X size={13} aria-hidden="true" />
+                                    <span>Cancel</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {!isVoid && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        aria-label={`Edit ${log.memberName}`}
+                                        title="Edit"
+                                        onClick={() => handleEditStart(log)}
+                                        className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                                      >
+                                        <Pencil size={15} aria-hidden="true" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-label={`Void ${log.memberName}`}
+                                        title="Void"
+                                        onClick={() => handleDeleteClick(log)}
+                                        className="p-2 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
+                                      >
+                                        <Ban size={15} aria-hidden="true" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Honest Pagination Footer */}
+              <div className="mt-4 flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-text-muted tabular-nums">
+                  Showing {filteredLogs.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredLogs.length)} of {filteredLogs.length} {filteredLogs.length === 1 ? 'record' : 'records'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Rows per page"
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    className="rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs font-medium text-text-primary"
+                  >
+                    {[10, 25, 50].map((size) => (
+                      <option key={size} value={size} className="bg-surface text-text-primary">
+                        {size} / page
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage <= 1}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ChevronLeft size={14} aria-hidden="true" />
+                    Prev
+                  </button>
+                  {totalPages > 1 ? (
+                    <div className="inline-flex items-center gap-1">
+                      {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                        <button
+                          key={page}
+                          type="button"
+                          aria-label={`Page ${page}`}
+                          aria-current={currentPage === page ? 'page' : undefined}
+                          onClick={() => setCurrentPage(page)}
+                          className={`h-7 min-w-7 rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                            currentPage === page
+                              ? 'bg-red-600 text-white'
+                              : 'border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent'
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage >= totalPages}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Next
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      </Motion.div>
+
+      {/* Portaled Override Confirmation Modal */}
+      {overrideModal.open && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+          onClick={closeOverrideModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="override-modal-title"
+        >
+          <div
+            className="my-auto w-full max-w-md space-y-4 rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="override-modal-title" className="text-base font-bold text-text-primary">
+                Confirm Membership Override
+              </h3>
+              <button
+                type="button"
+                aria-label="Close override modal"
+                onClick={closeOverrideModal}
+                className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
             <p className="text-sm text-text-secondary">
               Normal check-in was rejected because{' '}
               {overrideModal.context === 'edit'
-                ? `there is no active monthly membership on ${editForm.date || 'the selected date'}.`
-                : `there is no active monthly membership on ${form.date || 'the selected date'}.`}
+                ? `there is no active monthly membership on ${formatDisplayDate(editForm.date)}.`
+                : `there is no active monthly membership on ${formatDisplayDate(form.date)}.`}
             </p>
+
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                Mandatory Override Reason *
+              <label htmlFor="modal-override-reason" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1.5">
+                Mandatory Override Reason <span className="text-danger" aria-hidden="true">*</span>
               </label>
               <input
+                id="modal-override-reason"
                 type="text"
+                maxLength={200}
                 value={overrideModal.reason}
                 onChange={(e) =>
-                  setOverrideModal((prev) => ({ ...prev, reason: e.target.value }))
+                  setOverrideModal((prev) => ({
+                    ...prev,
+                    reason: stripControlChars(e.target.value).slice(0, 200),
+                    error: '',
+                  }))
                 }
                 placeholder="e.g. Payment pending at counter, Manager guest pass, Trial session"
-                className="input-base"
+                className={`${inputClass} ${overrideModal.error ? 'border-danger focus:ring-danger' : ''}`}
+                aria-invalid={!!overrideModal.error}
                 autoFocus
               />
+              {overrideModal.error ? (
+                <p role="alert" className="mt-1 text-xs text-danger">
+                  {overrideModal.error}
+                </p>
+              ) : null}
               <p className="text-[11px] text-text-muted mt-1">
                 Reason will be permanently recorded in the attendance audit snapshot.
               </p>
             </div>
-            <div className="flex justify-end gap-2">
+
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setOverrideModal({ open: false, reason: '', context: 'create' })}
-                className="btn-secondary text-xs py-1.5 px-3"
+                onClick={closeOverrideModal}
+                className="rounded-xl border border-border-default bg-surface px-4 py-2 text-xs font-semibold text-text-secondary hover:bg-surface-muted"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleOverrideConfirm}
-                className="rounded-lg bg-warning px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+                className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500"
               >
                 Confirm Override
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null}
+
+      {/* Portaled Export Attendance PDF Modal */}
+      {typeof document !== 'undefined' ? createPortal(
+        <AnimatePresence>
+          {exportModalOpen && (
+            <Motion.div
+              key="export-pdf-backdrop"
+              initial={shouldReduce ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={shouldReduce ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+              onClick={closeExportModal}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="export-modal-title"
+            >
+              <Motion.div
+                initial={shouldReduce ? false : { opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={shouldReduce ? undefined : { opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.18 }}
+                onClick={(e) => e.stopPropagation()}
+                className="my-auto w-full max-w-lg space-y-5 rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                      <FileText size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 id="export-modal-title" className="text-lg font-bold text-text-primary">
+                        Export Attendance Report
+                      </h3>
+                      <p className="text-xs text-text-muted">
+                        Choose approval and date scope before generating the owner PDF.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    aria-label="Close export modal"
+                    onClick={closeExportModal}
+                    className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-muted disabled:opacity-40"
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1.5">
+                      Approval Scope
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 rounded-xl border border-border-subtle bg-surface-muted p-1">
+                      <button
+                        type="button"
+                        aria-pressed={exportApprovalScope === 'approved'}
+                        onClick={() => setExportApprovalScope('approved')}
+                        className={`rounded-lg py-2 px-3 text-xs font-semibold transition-colors ${
+                          exportApprovalScope === 'approved'
+                            ? 'bg-red-600 text-white shadow-sm'
+                            : 'text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        Approved Only
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={exportApprovalScope === 'all'}
+                        onClick={() => setExportApprovalScope('all')}
+                        className={`rounded-lg py-2 px-3 text-xs font-semibold transition-colors ${
+                          exportApprovalScope === 'all'
+                            ? 'bg-red-600 text-white shadow-sm'
+                            : 'text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        All Active Logs
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1.5">
+                      Date Scope
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-subtle bg-surface-muted p-1">
+                      {[
+                        { id: 'today', label: 'Today' },
+                        { id: 'filtered', label: 'Filtered View' },
+                        { id: 'all', label: 'All Dates' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={exportDateScope === opt.id}
+                          onClick={() => setExportDateScope(opt.id)}
+                          className={`rounded-lg py-2 px-2 text-xs font-semibold transition-colors ${
+                            exportDateScope === opt.id
+                              ? 'bg-red-600 text-white shadow-sm'
+                              : 'text-text-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Live Summary Preview */}
+                  <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-4 space-y-2 text-xs tabular-nums">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                      Report Summary Preview
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Rows:</span>
+                        <span className="font-semibold text-text-primary">{exportSummary.total}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Daily Passes:</span>
+                        <span className="font-semibold text-text-primary">{exportSummary.dailyPassCount}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Approved:</span>
+                        <span className="font-semibold text-emerald-500">{exportSummary.approvedCount}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Pending:</span>
+                        <span className="font-semibold text-amber-500">{exportSummary.pendingCount}</span>
+                      </div>
+                    </div>
+                    <div className="border-t border-border-subtle pt-2 flex items-center justify-between">
+                      <span className="font-semibold text-text-secondary">Total Daily Pass Revenue:</span>
+                      <span className="text-sm font-bold text-accent">PHP {exportSummary.revenue.toFixed(2)}</span>
+                    </div>
+                  </div>
+
+                  {exportSummary.total === 0 && (
+                    <p className="text-xs text-amber-500">
+                      No records match this selection. Switch to &ldquo;All Active Logs&rdquo; or &ldquo;All Dates&rdquo; to include more entries.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex gap-3 pt-2 border-t border-border-subtle">
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    onClick={closeExportModal}
+                    className="flex-1 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-50 text-text-secondary text-sm font-semibold transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloading || exportSummary.total === 0}
+                    onClick={handleDownloadLogs}
+                    className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors"
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>{downloading ? 'Preparing PDF...' : 'Download PDF'}</span>
+                  </button>
+                </div>
+              </Motion.div>
+            </Motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      ) : null}
+
       <ConfirmModal
         isOpen={deleteModal.open}
         onClose={handleDeleteCancel}
