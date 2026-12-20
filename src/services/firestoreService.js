@@ -1166,7 +1166,7 @@ export const createGymLog = async (data) => {
       typeof data.membershipOverrideReason === 'string'
         ? data.membershipOverrideReason.trim()
         : '';
-    if (!eligibility.eligible && data.subscriptionType !== 'daily pass') {
+    if (!eligibility.eligible && subscriptionType !== 'daily pass') {
       if (!hasValidMembershipOverride(data.membershipOverride, overrideReason)) {
         const error = new Error(
           'This member does not have an active membership for the selected date. An admin override reason is required.'
@@ -1253,6 +1253,7 @@ export const updateGymLog = async (docId, data) => {
       data.subscriptionType !== existingData.subscriptionType;
     const nextDate = data.date || existingData.date;
     const nextSubscriptionType = data.subscriptionType || existingData.subscriptionType;
+    const normalizedNextSub = String(nextSubscriptionType || '').trim().toLowerCase();
     let eligibilityFields = {};
 
     const guardDate = data.date || existingData.date;
@@ -1281,7 +1282,7 @@ export const updateGymLog = async (docId, data) => {
             ? existingData.membershipOverrideReason
             : '';
       const override = data.membershipOverride ?? existingData.membershipOverride;
-      if (!eligibility.eligible && nextSubscriptionType !== 'daily pass' &&
+      if (!eligibility.eligible && normalizedNextSub !== 'daily pass' &&
         !hasValidMembershipOverride(override, overrideReason)) {
         const error = new Error(
           'This member does not have an active membership for the selected date. An admin override reason is required.'
@@ -1297,7 +1298,8 @@ export const updateGymLog = async (docId, data) => {
       };
     }
 
-    if (existingData.clientId && data.timeOut === null && existingData.status !== 'void') {
+    const nextTimeOut = data.timeOut !== undefined ? data.timeOut : existingData.timeOut;
+    if (existingData.clientId && !nextTimeOut && existingData.status !== 'void') {
       const duplicateSnap = await getDocs(
         query(
           collection(db, 'gymLogs'),
@@ -1316,10 +1318,14 @@ export const updateGymLog = async (docId, data) => {
       }
     }
 
+    const sanitizedData = Object.fromEntries(
+      Object.entries(data || {}).filter(([, value]) => value !== undefined)
+    );
+
     transaction.update(doc(db, 'gymLogs', docId), {
-      ...data,
-      memberName: existingData.memberName,
-      clientId: existingData.clientId,
+      ...sanitizedData,
+      ...(existingData.memberName !== undefined ? { memberName: existingData.memberName } : {}),
+      clientId: existingData.clientId ?? null,
       ...eligibilityFields,
       updatedAt: serverTimestamp(),
     });
@@ -1359,6 +1365,30 @@ export const restoreGymLog = async (docId) => {
     const data = snap.data();
     const clientId = data.clientId || null;
     const date = data.date || null;
+    const guardRef = clientId && date ? doc(db, 'attendanceGuards', `${clientId}_${date}`) : null;
+
+    if (guardRef) {
+      await transaction.get(guardRef);
+    }
+
+    if (clientId && date && !data.timeOut) {
+      const existingSnap = await getDocs(
+        query(
+          collection(db, 'gymLogs'),
+          where('clientId', '==', clientId),
+          where('date', '==', date)
+        )
+      );
+      const hasDuplicate = hasOpenGymCheckIn(
+        existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
+        docId
+      );
+      if (hasDuplicate) {
+        const error = new Error('This member already has an open check-in on this date.');
+        error.code = 'duplicate-open-check-in';
+        throw error;
+      }
+    }
 
     transaction.update(doc(db, 'gymLogs', docId), {
       status: 'active',
@@ -1366,8 +1396,7 @@ export const restoreGymLog = async (docId) => {
       updatedAt: serverTimestamp(),
     });
 
-    if (clientId && date) {
-      const guardRef = doc(db, 'attendanceGuards', `${clientId}_${date}`);
+    if (guardRef) {
       transaction.set(guardRef, { clientId, date, updatedAt: serverTimestamp() }, { merge: true });
     }
   });

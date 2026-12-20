@@ -627,9 +627,13 @@ export default function GymLogsPage() {
         )
       );
       toast.success('Log entry restored');
-    } catch {
+    } catch (err) {
       console.error('Failed to restore gym log');
-      toast.error('Failed to restore gym log');
+      toast.error(
+        err?.code === 'duplicate-open-check-in'
+          ? 'Cannot restore: this member already has an open check-in on that date.'
+          : 'Failed to restore gym log'
+      );
     } finally {
       setRestoringId(null);
     }
@@ -664,7 +668,6 @@ export default function GymLogsPage() {
 
     const cleanedOverrideReason = editForm.membershipOverrideReason.replace(/\s+/g, ' ').trim();
     const payload = {
-      memberName: editForm.memberName.trim(),
       subscriptionType: editForm.subscriptionType,
       date: editForm.date,
       timeIn: editForm.timeIn || null,
@@ -673,15 +676,10 @@ export default function GymLogsPage() {
       membershipOverrideReason: cleanedOverrideReason,
     };
 
-    if (!payload.memberName) return toast.error('Member name is required');
     if (!payload.subscriptionType) return toast.error('Membership category is required');
     if (!parseLocalDate(payload.date)) return toast.error('Valid date is required');
 
-    if (
-      payload.subscriptionType === 'monthly subscription' &&
-      editingLog?.clientId &&
-      !editEligibility?.eligible
-    ) {
+    if (payload.subscriptionType === 'monthly subscription' && !editEligibility?.eligible) {
       if (!payload.membershipOverride || !cleanedOverrideReason) {
         return toast.error('No active monthly membership on that date. Authorize an override with a reason.');
       }
@@ -697,9 +695,15 @@ export default function GymLogsPage() {
       setLogs((prev) => prev.map((row) => (row.id === logId ? { ...row, ...payload } : row)));
       toast.success('Log entry updated');
       setEditingId(null);
-    } catch {
+    } catch (err) {
       console.error('Failed to update gym log');
-      toast.error('Failed to update gym log');
+      const knownMessages = {
+        'membership-ineligible': 'No active monthly membership on that date. Authorize an override with a reason.',
+        'duplicate-open-check-in': 'This member already has another open check-in for that date.',
+        'immutable-attendance-member': 'Attendance member name cannot be changed after check-in.',
+        'immutable-attendance-client': 'Attendance member cannot be changed after check-in.',
+      };
+      toast.error(knownMessages[err?.code] || 'Failed to update gym log');
     } finally {
       setUpdating(false);
     }
