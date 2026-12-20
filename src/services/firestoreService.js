@@ -1200,6 +1200,67 @@ export const markNotificationAsRead = async (docId) => {
   }
 };
 
+export const getBroadcastNotifications = async (maxResults = 25) => {
+  const safeMax = Number.isFinite(maxResults) && maxResults > 0 ? Math.floor(maxResults) : 25;
+  const scanLimit = Math.max(safeMax * 8, 200);
+
+  try {
+    const [allSnap, adminSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'notifications'),
+          where('recipientRole', '==', 'all'),
+          limit(scanLimit)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'notifications'),
+          where('recipientRole', '==', 'admin'),
+          limit(scanLimit)
+        )
+      ),
+    ]);
+
+    const deduped = new Map();
+    [allSnap, adminSnap].forEach((snapshot) => {
+      snapshot.docs.forEach((entry) => {
+        deduped.set(entry.id, { id: entry.id, ...entry.data() });
+      });
+    });
+
+    const rows = [...deduped.values()]
+      .filter((entry) => entry.metadata?.broadcast === true)
+      .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
+      .slice(0, safeMax);
+
+    return { rows, fromFallback: false };
+  } catch {
+    const rows = readFallbackNotifications()
+      .filter((entry) => entry.metadata?.broadcast === true)
+      .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
+      .slice(0, safeMax);
+    return { rows, fromFallback: true };
+  }
+};
+
+export const deleteNotification = async (docId) => {
+  if (typeof docId !== 'string' || !docId.trim()) {
+    const error = new Error('A valid notification ID is required.');
+    error.code = 'invalid-notification-id';
+    throw error;
+  }
+
+  const safeId = docId.trim();
+  if (safeId.startsWith('local-')) {
+    const rows = readFallbackNotifications();
+    writeFallbackNotifications(rows.filter((entry) => entry.id !== safeId));
+    return;
+  }
+
+  await deleteDoc(doc(db, 'notifications', safeId));
+};
+
 // ─── Gym Logs ───────────────────────────────────────────
 export const createGymLog = async (data) => {
   const subscriptionType = String(data?.subscriptionType || '').trim().toLowerCase();
@@ -1505,9 +1566,15 @@ export const restoreGymLog = async (docId) => {
   });
 };
 
-export const voidGymLogs = async () => {
+export const voidGymLogs = async ({ date = null } = {}) => {
+  const scopedDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   const snap = await getDocs(collection(db, 'gymLogs'));
-  const docs = snap.docs.filter((entry) => entry.data().status !== 'void');
+  const docs = snap.docs.filter((entry) => {
+    const data = entry.data();
+    if (data.status === 'void') return false;
+    if (scopedDate && data.date !== scopedDate) return false;
+    return true;
+  });
   if (!docs.length) return 0;
 
   let voidedCount = 0;
@@ -1533,7 +1600,11 @@ export const voidGymLogs = async () => {
   return voidedCount;
 };
 
-export const getVoidableGymLogCount = async () => {
+export const getVoidableGymLogCount = async ({ date = null } = {}) => {
+  const scopedDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
   const snap = await getDocs(collection(db, 'gymLogs'));
-  return getVoidableGymLogs(snap.docs.map((entry) => entry.data())).length;
+  const rows = snap.docs
+    .map((entry) => entry.data())
+    .filter((entry) => !scopedDate || entry.date === scopedDate);
+  return getVoidableGymLogs(rows).length;
 };
