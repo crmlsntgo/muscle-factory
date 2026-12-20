@@ -36,7 +36,7 @@ import {
   voidGymLogs,
 } from '../services/firestoreService';
 import { useLockdown } from '../context/useLockdown';
-import { LOCKDOWN_UNLOCK_PATH } from '../utils/lockdownConfig';
+import { UNLOCK_PATH_PREFIX } from '../utils/lockdownConfig';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
 
@@ -146,7 +146,7 @@ const initialBroadcastErrors = {
 export default function AdminControlPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { lockdownActive, activateLockdown } = useLockdown();
+  const { lockdownActive, unlockPath, activateLockdown, rotateUnlockToken } = useLockdown();
   const shouldReduce = useReducedMotion();
 
   const [logs, setLogs] = useState([]);
@@ -170,6 +170,8 @@ export default function AdminControlPage() {
   const [activatingLockdown, setActivatingLockdown] = useState(false);
 
   const [unlockPathRevealed, setUnlockPathRevealed] = useState(false);
+  const [pendingUnlockToken, setPendingUnlockToken] = useState('');
+  const [lockdownLinkConfirmed, setLockdownLinkConfirmed] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
 
   const [broadcastForm, setBroadcastForm] = useState(initialBroadcastForm);
@@ -367,6 +369,10 @@ export default function AdminControlPage() {
       toast('Lockdown is already active');
       return;
     }
+    const freshToken = rotateUnlockToken();
+    setPendingUnlockToken(freshToken);
+    setLockdownLinkConfirmed(false);
+    setUnlockPathRevealed(false);
     setLockdownModalOpen(true);
   };
 
@@ -378,6 +384,8 @@ export default function AdminControlPage() {
     setShowLockdownPin(false);
     setShowConfirmPin(false);
     setPinErrors({ pin: '', confirm: '' });
+    setPendingUnlockToken('');
+    setLockdownLinkConfirmed(false);
   }, [activatingLockdown]);
 
   useModalBehavior(lockdownModalOpen, closeLockdownModal, activatingLockdown);
@@ -402,10 +410,20 @@ export default function AdminControlPage() {
       return;
     }
 
+    if (!pendingUnlockToken) {
+      toast.error('Generate an unlock link before activating lockdown');
+      return;
+    }
+
+    if (!lockdownLinkConfirmed) {
+      toast.error('Confirm that you have copied or saved the unlock link');
+      return;
+    }
+
     setPinErrors({ pin: '', confirm: '' });
     setActivatingLockdown(true);
     try {
-      const activated = activateLockdown(lockdownPin);
+      const activated = activateLockdown(lockdownPin, pendingUnlockToken);
       if (!activated) {
         toast.error('Failed to activate lockdown');
         return;
@@ -417,6 +435,8 @@ export default function AdminControlPage() {
       setConfirmPin('');
       setShowLockdownPin(false);
       setShowConfirmPin(false);
+      setPendingUnlockToken('');
+      setLockdownLinkConfirmed(false);
       navigate('/gym-logs', { replace: true });
     } finally {
       if (mountedRef.current) setActivatingLockdown(false);
@@ -555,6 +575,36 @@ export default function AdminControlPage() {
   const previewMessage =
     broadcastForm.message.trim() ||
     'Write a short, clear message so members know what is happening at Muscle Factory.';
+
+  const pendingUnlockPath = pendingUnlockToken
+    ? `${UNLOCK_PATH_PREFIX}${pendingUnlockToken}`
+    : '';
+  const unlockOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  const pendingUnlockUrl = pendingUnlockPath ? `${unlockOrigin}${pendingUnlockPath}` : '';
+  const displayUnlockPath = unlockPath;
+
+  const handleCopyUnlockPath = () => {
+    copyText(displayUnlockPath, 'unlock-path');
+  };
+
+  const handleCopyPendingUnlockPath = () => {
+    if (!pendingUnlockUrl) return;
+    copyText(pendingUnlockUrl, 'lockdown-modal-path');
+  };
+
+  const handleRotateUnlockPath = () => {
+    if (lockdownActive) return;
+    const nextToken = rotateUnlockToken();
+    if (!nextToken) {
+      toast.error('Unable to rotate unlock link');
+      return;
+    }
+    setUnlockPathRevealed(true);
+    toast.success('Unlock link rotated');
+  };
 
   const pinHintVisible = isTrivialPin(lockdownPin);
   const voidConfirmValid = voidConfirmText.trim().toUpperCase() === 'VOID';
@@ -767,7 +817,7 @@ export default function AdminControlPage() {
                     Unlock Path
                   </span>
                   <code className="flex-1 min-w-[140px] truncate rounded-lg border border-border-default bg-surface px-2.5 py-1 font-mono text-xs text-text-primary">
-                    {unlockPathRevealed ? LOCKDOWN_UNLOCK_PATH : '••••••••••••••'}
+                    {unlockPathRevealed ? displayUnlockPath : '••••••••••••••'}
                   </code>
                   <button
                     type="button"
@@ -784,7 +834,7 @@ export default function AdminControlPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => copyText(LOCKDOWN_UNLOCK_PATH, 'unlock-path')}
+                    onClick={handleCopyUnlockPath}
                     aria-label="Copy unlock path"
                     title={copiedKey === 'unlock-path' ? 'Copied' : 'Copy unlock path'}
                     className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-accent hover:text-accent"
@@ -795,9 +845,19 @@ export default function AdminControlPage() {
                       <Copy size={14} aria-hidden="true" />
                     )}
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleRotateUnlockPath}
+                    disabled={lockdownActive}
+                    aria-label="Rotate unlock link"
+                    title={lockdownActive ? 'Unlock link is locked while lockdown is active' : 'Rotate unlock link'}
+                    className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                  </button>
                 </div>
                 <p className="text-xs text-text-muted">
-                  Lockdown restricts navigation in this browser session only. Keep this path private for unlocking.
+                  One-time link. Keep this path private for unlocking; it rotates after every use.
                 </p>
               </div>
             </section>
@@ -1380,40 +1440,48 @@ export default function AdminControlPage() {
                     After activation, all pages except Gym Logs are restricted in this browser session.
                   </p>
 
-                  <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-3 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-                      <Unlock size={13} aria-hidden="true" />
-                      Unlock Path
-                    </span>
-                    <code className="flex-1 min-w-[120px] truncate rounded-lg border border-border-default bg-surface px-2.5 py-1 font-mono text-xs text-text-primary">
-                      {unlockPathRevealed ? LOCKDOWN_UNLOCK_PATH : '••••••••••••••'}
+                  <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                        <Unlock size={13} aria-hidden="true" />
+                        One-Time Unlock URL
+                      </span>
+                      <span className="rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.12)] px-2 py-0.5 text-[10px] font-semibold text-amber-500">
+                        Works once
+                      </span>
+                    </div>
+                    <code className="block w-full rounded-lg border border-border-default bg-surface px-2.5 py-2 font-mono text-xs text-text-primary break-all">
+                      {pendingUnlockUrl || 'Generating secure link...'}
                     </code>
-                    <button
-                      type="button"
-                      onClick={() => setUnlockPathRevealed((prev) => !prev)}
-                      aria-label={unlockPathRevealed ? 'Hide unlock path' : 'Show unlock path'}
-                      className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-accent hover:text-accent"
-                    >
-                      {unlockPathRevealed ? (
-                        <EyeOff size={14} aria-hidden="true" />
-                      ) : (
-                        <Eye size={14} aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyText(LOCKDOWN_UNLOCK_PATH, 'lockdown-modal-path')}
-                      aria-label="Copy unlock path"
-                      title={copiedKey === 'lockdown-modal-path' ? 'Copied' : 'Copy unlock path'}
-                      className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-accent hover:text-accent"
-                    >
-                      {copiedKey === 'lockdown-modal-path' ? (
-                        <Check size={14} className="text-emerald-500" aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )}
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyPendingUnlockPath}
+                        disabled={!pendingUnlockPath}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                      >
+                        {copiedKey === 'lockdown-modal-path' ? (
+                          <Check size={14} className="text-emerald-500" aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} aria-hidden="true" />
+                        )}
+                        <span>{copiedKey === 'lockdown-modal-path' ? 'Copied URL' : 'Copy URL'}</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-text-muted">
+                      This link works once and expires after unlock. Save it now—it will be hidden during lockdown.
+                    </p>
                   </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-surface-subtle p-3 text-xs text-text-secondary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={lockdownLinkConfirmed}
+                      onChange={(e) => setLockdownLinkConfirmed(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-border-default text-accent focus:ring-accent"
+                    />
+                    <span>I have copied or saved this unlock link</span>
+                  </label>
 
                   <div className="flex gap-3 pt-2 border-t border-border-subtle">
                     <button
@@ -1426,7 +1494,7 @@ export default function AdminControlPage() {
                     </button>
                     <button
                       type="submit"
-                      disabled={activatingLockdown}
+                      disabled={activatingLockdown || !pendingUnlockToken || !lockdownLinkConfirmed}
                       className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors"
                     >
                       <Lock size={15} aria-hidden="true" />

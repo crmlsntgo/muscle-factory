@@ -3,7 +3,8 @@ import Navbar from './Navbar';
 import Sidebar from './Sidebar';
 import ActiveClientBanner from './ActiveClientBanner';
 import { useLockdown } from '../../context/useLockdown';
-import { LOCKDOWN_UNLOCK_PATH } from '../../utils/lockdownConfig';
+
+const UNLOCK_ROUTE_RE = /^\/unlock-control\/[^/]+$/;
 
 export default function AppLayout() {
   const location = useLocation();
@@ -12,7 +13,7 @@ export default function AppLayout() {
   const interactionsDisabled =
     lockdownActive &&
     location.pathname !== '/gym-logs' &&
-    location.pathname !== LOCKDOWN_UNLOCK_PATH;
+    !UNLOCK_ROUTE_RE.test(location.pathname);
 
   return (
     <div className="flex flex-col h-screen bg-canvas text-text-primary overflow-hidden relative">

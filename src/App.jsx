@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, matchPath } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ActiveUserProvider } from './context/ActiveUserContext';
 import { LockdownProvider } from './context/LockdownContext';
@@ -28,7 +28,7 @@ import AdminUsersPage from './pages/AdminUsersPage';
 import GymLogsPage from './pages/GymLogsPage';
 import AdminControlPage from './pages/AdminControlPage';
 import LockdownUnlockPage from './pages/LockdownUnlockPage';
-import { LOCKDOWN_UNLOCK_PATH } from './utils/lockdownConfig';
+import { UNLOCK_ROUTE_PATTERN } from './utils/lockdownConfig';
 
 function AppToaster() {
   const location = useLocation();
@@ -68,8 +68,9 @@ function LockdownGuard() {
   if (loading) return null;
   if (!user || !isAdmin) return null;
 
-  const allowedPaths = ['/gym-logs', LOCKDOWN_UNLOCK_PATH];
-  if (allowedPaths.includes(location.pathname)) return null;
+  const isGymLogs = location.pathname === '/gym-logs';
+  const isUnlockRoute = Boolean(matchPath(UNLOCK_ROUTE_PATTERN, location.pathname));
+  if (isGymLogs || isUnlockRoute) return null;
 
   return <Navigate to="/gym-logs" replace />;
 }
@@ -152,7 +153,7 @@ export default function App() {
                   }
                 />
                 <Route
-                  path={LOCKDOWN_UNLOCK_PATH}
+                  path={UNLOCK_ROUTE_PATTERN}
                   element={
                     <ProtectedRoute requireAdmin>
                       <LockdownUnlockPage />
