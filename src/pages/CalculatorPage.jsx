@@ -3,6 +3,8 @@ import { motion as Motion, useReducedMotion } from 'motion/react';
 import toast from 'react-hot-toast';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   RotateCcw,
   Search,
   Target,
@@ -67,6 +69,7 @@ export default function CalculatorPage() {
   const [deleting, setDeleting] = useState(false);
   const [calcErrors, setCalcErrors] = useState({ age: '', weight: '', height: '' });
   const [customTargetKg, setCustomTargetKg] = useState(null);
+  const [targetWeightDraft, setTargetWeightDraft] = useState(null);
   const [targetWeightError, setTargetWeightError] = useState('');
   const ageRef = useRef(null);
   const weightRef = useRef(null);
@@ -122,12 +125,25 @@ export default function CalculatorPage() {
   }, [fetchHistory, fetchActiveGoal]);
 
   const handleUnitSwitch = (field, newUnit) => {
+    setTargetWeightDraft(null);
+    setTargetWeightError('');
+
     if (field === 'weight') {
-      const converted = newUnit === 'lb' ? kgToLb(inputs.weight) : lbToKg(inputs.weight);
+      const currentWeight = Number(inputs.weight);
+      if (inputs.weight === '' || !Number.isFinite(currentWeight) || currentWeight <= 0) {
+        updateInput('weightUnit', newUnit);
+        return;
+      }
+      const converted = newUnit === 'lb' ? kgToLb(currentWeight) : lbToKg(currentWeight);
       updateInput('weight', Math.round(converted * 10) / 10);
       updateInput('weightUnit', newUnit);
     } else {
-      const converted = newUnit === 'ft' ? cmToFt(inputs.height) : ftToCm(inputs.height);
+      const currentHeight = Number(inputs.height);
+      if (inputs.height === '' || !Number.isFinite(currentHeight) || currentHeight <= 0) {
+        updateInput('heightUnit', newUnit);
+        return;
+      }
+      const converted = newUnit === 'ft' ? cmToFt(currentHeight) : ftToCm(currentHeight);
       updateInput('height', Math.round(converted * 10) / 10);
       updateInput('heightUnit', newUnit);
     }
@@ -380,18 +396,21 @@ export default function CalculatorPage() {
   const targetDisplayUnit = inputs.weightUnit;
   const kgToDisplay = (kg) => (targetDisplayUnit === 'lb' ? kgToLb(kg) : kg);
   const displayToKg = (value) => (targetDisplayUnit === 'lb' ? lbToKg(value) : value);
-  const targetInputValue =
+  const formattedTargetValue =
     effectiveTargetKg != null
-      ? Number(kgToDisplay(effectiveTargetKg).toFixed(1))
+      ? String(Number(kgToDisplay(effectiveTargetKg).toFixed(1)))
       : '';
+  const targetInputValue = targetWeightDraft ?? formattedTargetValue;
 
   const handleTargetWeightChange = (rawValue) => {
-    if (rawValue === '' || rawValue === null || rawValue === undefined) {
-      setCustomTargetKg(null);
+    setTargetWeightDraft(rawValue);
+
+    const trimmed = rawValue.trim();
+    if (trimmed === '') {
       setTargetWeightError('');
       return;
     }
-    const parsed = Number(rawValue);
+    const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || parsed <= 0) {
       setTargetWeightError('Enter a valid target weight');
       return;
@@ -405,8 +424,14 @@ export default function CalculatorPage() {
     setCustomTargetKg(Math.round(kg * 10) / 10);
   };
 
+  const handleTargetWeightBlur = () => {
+    setTargetWeightDraft(null);
+    setTargetWeightError('');
+  };
+
   const handleResetTargetWeight = () => {
     setCustomTargetKg(null);
+    setTargetWeightDraft(null);
     setTargetWeightError('');
   };
 
@@ -427,6 +452,19 @@ export default function CalculatorPage() {
   useEffect(() => {
     if (historyPage > totalHistoryPages) setHistoryPage(totalHistoryPages);
   }, [historyPage, totalHistoryPages]);
+
+  const isHistoryFiltered = goalFilter !== 'all' || historySearch.trim() !== '';
+  const historyStart = filteredHistory.length === 0 ? 0 : (historyPage - 1) * HISTORY_PAGE_SIZE + 1;
+  const historyEnd = Math.min(historyPage * HISTORY_PAGE_SIZE, filteredHistory.length);
+  const historyRangeLabel = !isHistoryFiltered
+    ? filteredHistory.length === 0
+      ? 'Showing 0 saved calculations'
+      : `Showing ${historyStart}–${historyEnd} of ${filteredHistory.length} saved ${
+          filteredHistory.length === 1 ? 'calculation' : 'calculations'
+        }${filteredHistory.length >= HISTORY_FETCH_LIMIT ? ' (latest 30)' : ''}`
+    : filteredHistory.length === 0
+      ? `Showing 0 matching calculations (${history.length} saved)`
+      : `Showing ${historyStart}–${historyEnd} of ${filteredHistory.length} matching (${history.length} saved)`;
 
   const paginatedHistory = useMemo(
     () =>
@@ -525,6 +563,9 @@ export default function CalculatorPage() {
       goal: snapshot.goal || record.goal || inputs.goal,
     });
 
+    setCustomTargetKg(null);
+    setTargetWeightDraft(null);
+    setTargetWeightError('');
     setEntryName((record.name || '').trim());
     toast.success('Calculation loaded for editing');
   };
@@ -651,7 +692,8 @@ export default function CalculatorPage() {
                 inputMode="numeric"
                 value={inputs.age}
                 onChange={(e) => {
-                  updateInput('age', Number(e.target.value));
+                  const raw = e.target.value;
+                  updateInput('age', raw === '' ? '' : Number(raw));
                   clearFieldError('age');
                 }}
                 onFocus={handleNumberInputFocus}
@@ -677,7 +719,8 @@ export default function CalculatorPage() {
                   inputMode="decimal"
                   value={inputs.weight}
                   onChange={(e) => {
-                    updateInput('weight', Number(e.target.value));
+                    const raw = e.target.value;
+                    updateInput('weight', raw === '' ? '' : Number(raw));
                     clearFieldError('weight');
                   }}
                   onFocus={handleNumberInputFocus}
@@ -724,7 +767,8 @@ export default function CalculatorPage() {
                   inputMode="decimal"
                   value={inputs.height}
                   onChange={(e) => {
-                    updateInput('height', Number(e.target.value));
+                    const raw = e.target.value;
+                    updateInput('height', raw === '' ? '' : Number(raw));
                     clearFieldError('height');
                   }}
                   onFocus={handleNumberInputFocus}
@@ -943,6 +987,7 @@ export default function CalculatorPage() {
                           min="1"
                           value={targetInputValue}
                           onChange={(e) => handleTargetWeightChange(e.target.value)}
+                          onBlur={handleTargetWeightBlur}
                           aria-invalid={Boolean(targetWeightError)}
                           aria-describedby={targetWeightError ? 'calc-target-weight-error' : undefined}
                           className="w-full min-w-0 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-base font-bold tabular-nums text-text-primary focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
@@ -1149,9 +1194,15 @@ export default function CalculatorPage() {
               <div className="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent" />
             </div>
           ) : history.length === 0 ? (
-            <p className="text-sm text-text-secondary">No saved calculations yet. Save one from the form above.</p>
+            <div className="space-y-2">
+              <p className="text-sm text-text-secondary">No saved calculations yet. Save one from the form above.</p>
+              <p className="text-xs text-text-muted tabular-nums">{historyRangeLabel}</p>
+            </div>
           ) : filteredHistory.length === 0 ? (
-            <p className="text-sm text-text-secondary">No calculations match your filters.</p>
+            <div className="space-y-2">
+              <p className="text-sm text-text-secondary">No calculations match your filters.</p>
+              <p className="text-xs text-text-muted tabular-nums">{historyRangeLabel}</p>
+            </div>
           ) : (
             <>
               {/* Mobile Cards */}
@@ -1333,35 +1384,47 @@ export default function CalculatorPage() {
                 </table>
               </div>
 
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs text-text-muted tabular-nums">
-                  Showing {Math.min(HISTORY_PAGE_SIZE, filteredHistory.length)} of {filteredHistory.length} filtered
-                  {history.length >= HISTORY_FETCH_LIMIT
-                    ? ` · latest ${HISTORY_FETCH_LIMIT} saved calculations loaded`
-                    : ` of ${history.length} saved calculations`}
-                </p>
-                {totalHistoryPages > 1 ? (
-                  <div className="flex items-center gap-2">
+              <div className="mt-4 flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-text-muted tabular-nums">{historyRangeLabel}</p>
+                {filteredHistory.length > HISTORY_PAGE_SIZE ? (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setHistoryPage((prev) => Math.max(1, prev - 1))}
                       disabled={historyPage <= 1}
                       aria-label="Previous history page"
-                      className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
                     >
+                      <ChevronLeft size={14} aria-hidden="true" />
                       Prev
                     </button>
-                    <span className="text-xs text-text-muted tabular-nums">
-                      Page {historyPage} of {totalHistoryPages}
-                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      {Array.from({ length: totalHistoryPages }, (_, i) => i + 1).map((page) => (
+                        <button
+                          key={page}
+                          type="button"
+                          aria-label={`Page ${page}`}
+                          aria-current={historyPage === page ? 'page' : undefined}
+                          onClick={() => setHistoryPage(page)}
+                          className={`h-7 min-w-7 rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                            historyPage === page
+                              ? 'bg-red-600 text-white'
+                              : 'border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent'
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      ))}
+                    </div>
                     <button
                       type="button"
                       onClick={() => setHistoryPage((prev) => Math.min(totalHistoryPages, prev + 1))}
                       disabled={historyPage >= totalHistoryPages}
                       aria-label="Next history page"
-                      className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Next
+                      <ChevronRight size={14} aria-hidden="true" />
                     </button>
                   </div>
                 ) : null}
