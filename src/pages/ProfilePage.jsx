@@ -11,6 +11,7 @@ import { kgToLb, lbToKg, cmToFt, ftToCm } from '../utils/calculators';
 import toast from 'react-hot-toast';
 import { motion as Motion, useReducedMotion } from 'motion/react';
 import { Check, Lock, Moon, Sun } from 'lucide-react';
+import HelpTip from '../components/Common/HelpTip';
 
 const PROFILE_LIMITS = {
   name: { min: 2, max: 80 },
@@ -778,7 +779,9 @@ export default function ProfilePage() {
                 </div>
 
                 <div>
-                  <label className="block text-sm text-text-secondary mb-1" htmlFor="profile-activity">Activity Level</label>
+                  <label className="block text-sm text-text-secondary mb-1" htmlFor="profile-activity">
+                    <span className="inline-flex items-center gap-1.5">Activity Level <HelpTip term="activityLevel" /></span>
+                  </label>
                   <select
                     id="profile-activity"
                     value={form.activityLevel}
@@ -794,7 +797,9 @@ export default function ProfilePage() {
                 </div>
 
                 <div>
-                  <label className="block text-sm text-text-secondary mb-1">Fitness Goal</label>
+                  <label className="block text-sm text-text-secondary mb-1">
+                    <span className="inline-flex items-center gap-1.5">Fitness Goal <HelpTip term="dailyTarget" /></span>
+                  </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="Fitness Goal">
                     {Object.entries(GOAL_PRESETS).map(([key, goal]) => {
                       const active = form.goal === key;
