@@ -28,6 +28,7 @@ import {
 } from '../utils/mealSplit';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import HelpTip from '../components/Common/HelpTip';
 import DatePicker from '../components/ui/DatePicker';
 import {
   AlertTriangle,
@@ -177,7 +178,10 @@ function MacroSummaryCard({
     <div className="flex h-full min-w-0 flex-col bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm overflow-hidden">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-text-primary mb-1">{title}</h2>
+            <h2 className="text-lg font-semibold text-text-primary mb-1 flex items-center gap-2">
+              {title}
+              {!placeholder && <HelpTip term="macroSplit" />}
+            </h2>
           <p className="text-xs text-text-muted">{subtitle}</p>
         </div>
         {onClear ? (
@@ -336,6 +340,7 @@ function RecommendedMealSplitCard({
             <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent-subtle px-2.5 py-0.5 text-[11px] font-semibold text-accent">
               {goalLabel}
             </span>
+            <HelpTip term="macroSplit" />
             <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-text-secondary tabular-nums">
               Recommended: {recommendedFrequency} meals
             </span>
@@ -1320,7 +1325,9 @@ export default function NutritionPage() {
               ) : null}
             </div>
             <div className="min-w-0">
-              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-protein">Protein (g)</label>
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-protein">
+                <span className="inline-flex items-center gap-1.5">Protein (g) <HelpTip term="protein" /></span>
+              </label>
               <input
                 id="nutrition-protein"
                 ref={proteinRef}
@@ -1341,7 +1348,9 @@ export default function NutritionPage() {
               ) : null}
             </div>
             <div className="min-w-0">
-              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-carbs">Carbs (g)</label>
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-carbs">
+                <span className="inline-flex items-center gap-1.5">Carbs (g) <HelpTip term="carbs" /></span>
+              </label>
               <input
                 id="nutrition-carbs"
                 ref={carbsRef}
@@ -1362,7 +1371,9 @@ export default function NutritionPage() {
               ) : null}
             </div>
             <div className="min-w-0">
-              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-fats">Fats (g)</label>
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="nutrition-fats">
+                <span className="inline-flex items-center gap-1.5">Fats (g) <HelpTip term="fats" /></span>
+              </label>
               <input
                 id="nutrition-fats"
                 ref={fatsRef}

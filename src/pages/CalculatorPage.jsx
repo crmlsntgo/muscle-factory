@@ -29,6 +29,7 @@ import { formatNumber, formatDate } from '../utils/formatters';
 import { validateClientInputs } from '../utils/validators';
 import { kgToLb, lbToKg, cmToFt, ftToCm, calculateIdealWeightPlan } from '../utils/calculators';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import HelpTip from '../components/Common/HelpTip';
 
 const HISTORY_PAGE_SIZE = 10;
 const HISTORY_FETCH_LIMIT = 30;
@@ -893,7 +894,9 @@ export default function CalculatorPage() {
             </div>
 
             <div>
-              <label className="block text-sm text-text-secondary mb-1" htmlFor="calc-activity">Activity Level</label>
+              <label className="block text-sm text-text-secondary mb-1" htmlFor="calc-activity">
+                <span className="inline-flex items-center gap-1.5">Activity Level <HelpTip term="activityLevel" /></span>
+              </label>
               <select
                 id="calc-activity"
                 value={inputs.activityLevel}
@@ -909,7 +912,9 @@ export default function CalculatorPage() {
             </div>
 
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Fitness Goal</label>
+              <label className="block text-sm text-text-secondary mb-1">
+                <span className="inline-flex items-center gap-1.5">Fitness Goal <HelpTip term="dailyTarget" /></span>
+              </label>
               <div className="grid grid-cols-2 gap-2" role="group" aria-label="Fitness Goal">
                 {Object.entries(GOAL_PRESETS).map(([key, g]) => (
                   <button
@@ -1137,7 +1142,7 @@ export default function CalculatorPage() {
 
           <Motion.div {...fadeIn(0.2)}>
             <div className="min-w-0 bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-text-primary mb-2">Macronutrient Breakdown</h2>
+              <h2 className="text-lg font-semibold text-text-primary mb-2 flex items-center gap-2">Macronutrient Breakdown <HelpTip term="macroSplit" /></h2>
               <div className="relative h-56 min-w-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>

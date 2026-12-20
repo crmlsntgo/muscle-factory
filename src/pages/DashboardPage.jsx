@@ -39,6 +39,8 @@ import {
 import { formatNumber } from '../utils/formatters';
 import { GOAL_PRESETS } from '../utils/constants';
 import { resolveUserTargets, isValidGoalType } from '../utils/resolveUserTargets';
+import HelpTip from '../components/Common/HelpTip';
+import QuickGuideModal from '../components/Common/QuickGuideModal';
 import { OBSERVABILITY_SETTINGS } from '../utils/observabilitySettings';
 import { isMembershipExpiringSoon } from '../utils/membership';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -100,7 +102,7 @@ const formatTimestampDate = (value) => {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-function StatCard({ icon, label, value, sub, prominent = false }) {
+function StatCard({ icon, label, value, sub, prominent = false, helpTerm = null }) {
   const IconComponent = icon;
   return (
     <div
@@ -111,6 +113,7 @@ function StatCard({ icon, label, value, sub, prominent = false }) {
       <div className="flex items-center gap-3 mb-2 min-w-0">
         <IconComponent className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
         <span className="text-text-muted text-sm truncate">{label}</span>
+        {helpTerm ? <HelpTip term={helpTerm} /> : null}
       </div>
       <p className="text-2xl font-bold tabular-nums text-text-primary truncate">{value}</p>
       {sub && <p className="text-xs text-text-muted mt-1 tabular-nums break-words">{sub}</p>}
@@ -133,6 +136,9 @@ export default function DashboardPage() {
   const [todayFoodLogs, setTodayFoodLogs] = useState([]);
   const [progressEntries, setProgressEntries] = useState([]);
   const [nutritionLogs, setNutritionLogs] = useState([]);
+  const [hasProfileGoal, setHasProfileGoal] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const mountedRef = useRef(true);
   const welcomeShownRef = useRef(false);
   const [quickStats, setQuickStats] = useState({
@@ -154,6 +160,29 @@ export default function DashboardPage() {
   const currentUserId = activeUserId || user?.uid;
   const isClientView = Boolean(activeUserId && activeUserId !== user?.uid);
   const localToday = getLocalTodayYmd();
+  const welcomeStorageKey = user?.uid ? `mf_welcome_dismissed_${user.uid}` : null;
+
+  useEffect(() => {
+    if (!welcomeStorageKey) {
+      setWelcomeDismissed(false);
+      return;
+    }
+    try {
+      setWelcomeDismissed(localStorage.getItem(welcomeStorageKey) === 'true');
+    } catch {
+      setWelcomeDismissed(false);
+    }
+  }, [welcomeStorageKey]);
+
+  const handleDismissWelcome = () => {
+    setWelcomeDismissed(true);
+    if (!welcomeStorageKey) return;
+    try {
+      localStorage.setItem(welcomeStorageKey, 'true');
+    } catch {
+      // Ignore storage write errors.
+    }
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -202,6 +231,9 @@ export default function DashboardPage() {
 
       const nextResolved = resolveUserTargets(goalData, clientData);
       setResolvedTargets(nextResolved);
+      setHasProfileGoal(
+        Boolean(clientData?.goal && clientData?.weight?.value > 0 && clientData?.height?.value > 0)
+      );
 
       setAllInputs({
         ...DASHBOARD_DEFAULT_INPUTS,
@@ -686,6 +718,79 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
+      {!isAdmin && !isClientView && hasGoal && !welcomeDismissed ? (
+        <Motion.div {...fadeIn(0.02)}>
+          <section className="min-w-0 overflow-hidden rounded-2xl border border-border-subtle bg-surface p-5 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-accent">New here?</p>
+                <h2 className="mt-0.5 text-base font-bold text-text-primary">Get started in 3 steps</h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissWelcome}
+                className="shrink-0 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+              >
+                Dismiss
+              </button>
+            </div>
+
+            <ul className="mt-4 space-y-2">
+              {[
+                {
+                  done: hasProfileGoal,
+                  label: 'Set your body stats & goal',
+                  to: '/profile',
+                },
+                {
+                  done: todayFoodLogs.length > 0,
+                  label: "Log today's first food",
+                  to: '/food-log',
+                },
+                {
+                  done: nutritionLogs.length > 0,
+                  label: 'Review your macro split',
+                  to: '/nutrition',
+                },
+              ].map((item, index) => (
+                <li key={item.label}>
+                  <Link
+                    to={item.to}
+                    className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-surface-muted/50 px-3 py-2 text-sm transition-colors hover:border-accent"
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                        item.done
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-accent-subtle text-accent'
+                      }`}
+                      aria-label={item.done ? 'Completed' : `Step ${index + 1}`}
+                    >
+                      {item.done ? <CheckCircle2 size={12} aria-hidden="true" /> : index + 1}
+                    </span>
+                    <span className={`min-w-0 flex-1 ${item.done ? 'text-text-muted line-through' : 'text-text-primary'}`}>
+                      {item.label}
+                    </span>
+                    <ArrowRight size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-text-muted">Unsure what BMR, TDEE, or macros mean? Open the quick guide.</p>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+              >
+                Open Quick Guide
+              </button>
+            </div>
+          </section>
+        </Motion.div>
+      ) : null}
+
       {isAdmin && (
         <Motion.div {...fadeIn(0.05)}>
           <section className="bg-surface rounded-2xl border border-border-subtle p-5 md:p-6 shadow-sm">
@@ -891,20 +996,22 @@ export default function DashboardPage() {
         <>
           <Motion.div {...fadeIn(0.2)}>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard icon={Flame} label="BMR" value={formatNumber(activeGoals.bmr)} sub="kcal / day at rest" />
-              <StatCard icon={Zap} label="TDEE" value={formatNumber(activeGoals.tdee)} sub="kcal / day total" />
+              <StatCard icon={Flame} label="BMR" value={formatNumber(activeGoals.bmr)} sub="kcal / day at rest" helpTerm="bmr" />
+              <StatCard icon={Zap} label="TDEE" value={formatNumber(activeGoals.tdee)} sub="kcal / day total" helpTerm="tdee" />
               <StatCard
                 icon={Target}
                 label="Daily Target"
                 value={formatNumber(activeGoals.targetCalories)}
                 sub={`kcal / day · ${goalAdjustmentLabel}`}
                 prominent
+                helpTerm="dailyTarget"
               />
               <StatCard
                 icon={Beef}
                 label="Protein"
                 value={`${activeMacros.protein}g`}
                 sub={proteinSecondary}
+                helpTerm="protein"
               />
             </div>
           </Motion.div>
@@ -1141,7 +1248,7 @@ export default function DashboardPage() {
           <Motion.div {...fadeIn(0.25)}>
             <div className="grid md:grid-cols-2 lg:grid-cols-[0.95fr_1.05fr] gap-5 items-stretch">
               <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm flex flex-col">
-                <h2 className="text-lg font-semibold text-text-primary mb-4">Macro Split</h2>
+                <h2 className="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">Macro Split <HelpTip term="macroSplit" /></h2>
                 <div className="relative h-64 min-w-0">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -1241,6 +1348,8 @@ export default function DashboardPage() {
           </Motion.div>
         </>
       )}
+
+      <QuickGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} theme={theme} />
     </div>
   );
 }

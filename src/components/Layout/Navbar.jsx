@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaBars, FaDumbbell } from 'react-icons/fa';
+import { HelpCircle } from 'lucide-react';
 import NotificationsPopover from './NotificationsPopover';
 import MobileNavDrawer from './MobileNavDrawer';
+import QuickGuideModal from '../Common/QuickGuideModal';
+import { useAuth } from '../../context/AuthContext';
 import { useLockdown } from '../../context/useLockdown';
+import { useTheme } from '../../context/useTheme';
 
 export default function Navbar() {
   const { lockdownActive } = useLockdown();
+  const { isAdmin } = useAuth();
+  const { theme } = useTheme();
+  const [guideOpen, setGuideOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [prevLockdownActive, setPrevLockdownActive] = useState(lockdownActive);
 
@@ -34,6 +41,18 @@ export default function Navbar() {
 
             {/* Right Controls */}
             <div className="flex items-center gap-2 sm:gap-3">
+              {!lockdownActive && !isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen(true)}
+                  aria-label="Open beginner quick guide"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border-default bg-surface px-3 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <HelpCircle size={15} aria-hidden="true" />
+                  <span className="hidden sm:inline">Quick Guide</span>
+                </button>
+              )}
+
               {!lockdownActive && <NotificationsPopover />}
 
               {/* Mobile Menu Toggle Button */}
@@ -60,6 +79,8 @@ export default function Navbar() {
           onClose={() => setMobileDrawerOpen(false)}
         />
       )}
+
+      <QuickGuideModal open={guideOpen && !lockdownActive} onClose={() => setGuideOpen(false)} theme={theme} />
     </>
   );
 }

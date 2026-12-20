@@ -7,6 +7,7 @@ import { FOOD_DATABASE, FOOD_CATEGORIES } from '../utils/foodDatabase';
 import { formatNumber, todayString } from '../utils/formatters';
 import { resolveUserTargets } from '../utils/resolveUserTargets';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import HelpTip from '../components/Common/HelpTip';
 import toast from 'react-hot-toast';
 import { createPortal } from 'react-dom';
 import { HiOutlinePlus, HiOutlineTrash, HiOutlineSearch, HiOutlineX, HiOutlinePencil, HiOutlineCheck } from 'react-icons/hi';
@@ -712,7 +713,7 @@ export default function FoodLogPage() {
       <Motion.div {...fadeIn(0.04)}>
         <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 className="text-lg font-semibold text-text-primary">Today's Totals</h2>
+            <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">Today's Totals <HelpTip term="dailyTarget" /></h2>
             <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
               {logs.length} {logs.length === 1 ? 'item' : 'items'} logged
             </span>
@@ -1145,8 +1146,8 @@ export default function FoodLogPage() {
                           <p className="text-sm font-semibold text-text-primary break-words [overflow-wrap:anywhere]">
                             {food.name}
                           </p>
-                          <p className="text-[11px] text-text-muted tabular-nums">
-                            Per {food.serving || getMeasurementLabel(food)}
+                          <p className="text-[11px] text-text-muted tabular-nums inline-flex items-center gap-1">
+                            Per {food.serving || getMeasurementLabel(food)} <HelpTip term="servingGrams" />
                           </p>
                         </div>
                         <button
