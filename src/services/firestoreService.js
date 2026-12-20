@@ -694,34 +694,141 @@ export const deleteCustomFood = async (docId) => {
 };
 
 // ─── Admin Users ────────────────────────────────────────
+const PRIVILEGED_UID_RE = /^[A-Za-z0-9_-]{20,128}$/;
+const PRIVILEGED_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const createPrivilegedError = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
 const normalizePrivilegedRole = (role) => (role === 'super-admin' ? 'super-admin' : 'admin');
 
 const resolvePrivilegedCollection = (role) =>
   normalizePrivilegedRole(role) === 'super-admin' ? 'superAdmins' : 'adminUsers';
 
-const upsertPrivilegedRoleUser = async (collectionName, uid, data) => {
-  const ref = doc(db, collectionName, uid);
+const validatePrivilegedUid = (uid) => {
+  if (typeof uid !== 'string') {
+    throw createPrivilegedError('invalid-uid', 'A valid Firebase Auth UID is required.');
+  }
+
+  const trimmed = uid.trim();
+  if (!trimmed || /[\s/]/.test(trimmed) || !PRIVILEGED_UID_RE.test(trimmed)) {
+    throw createPrivilegedError('invalid-uid', 'A valid Firebase Auth UID is required.');
+  }
+
+  return trimmed;
+};
+
+const normalizePrivilegedIdentity = (data) => {
+  const name = typeof data?.name === 'string' ? data.name.trim() : '';
+  const email = normalizeEmail(data?.email);
+
+  if (!name || !email || !PRIVILEGED_EMAIL_RE.test(email)) {
+    throw createPrivilegedError('invalid-input', 'A valid name and email address are required.');
+  }
+
+  return { name, email };
+};
+
+const assertNotLastSuperAdmin = async (uid) => {
+  const snap = await getDocs(collection(db, 'superAdmins'));
+  if (snap.size <= 1 && snap.docs[0]?.id === uid) {
+    throw createPrivilegedError('last-super-admin', 'At least one Super Admin must remain.');
+  }
+};
+
+export const upsertPrivilegedUser = async (uid, data, role = 'admin') => {
+  const safeUid = validatePrivilegedUid(uid);
+  const { name, email } = normalizePrivilegedIdentity(data);
+  const collectionName = resolvePrivilegedCollection(role);
+  const ref = doc(db, collectionName, safeUid);
   const existing = await getDoc(ref);
 
   if (existing.exists()) {
     await updateDoc(ref, {
-      ...data,
+      name,
+      email,
       updatedAt: serverTimestamp(),
     });
     return;
   }
 
   await setDoc(ref, {
-    uid,
-    ...data,
+    uid: safeUid,
+    name,
+    email,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 };
 
-export const upsertPrivilegedUser = async (uid, data, role = 'admin') => {
-  const collectionName = resolvePrivilegedCollection(role);
-  await upsertPrivilegedRoleUser(collectionName, uid, data);
+export const updatePrivilegedUser = async (uid, data, { fromRole, toRole } = {}) => {
+  const safeUid = validatePrivilegedUid(uid);
+  const { name, email } = normalizePrivilegedIdentity(data);
+  const normalizedFromRole = normalizePrivilegedRole(fromRole);
+  const normalizedToRole = normalizePrivilegedRole(toRole);
+  const sourceRef = doc(db, resolvePrivilegedCollection(normalizedFromRole), safeUid);
+
+  if (normalizedFromRole === normalizedToRole) {
+    const existing = await getDoc(sourceRef);
+    if (!existing.exists()) {
+      throw createPrivilegedError('account-not-found', 'This privileged account no longer exists.');
+    }
+
+    await updateDoc(sourceRef, {
+      name,
+      email,
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  if (normalizedFromRole === 'super-admin' && normalizedToRole === 'admin') {
+    if (safeUid === auth.currentUser?.uid) {
+      throw createPrivilegedError('self-role-change', 'You cannot change your own Super Admin role.');
+    }
+    await assertNotLastSuperAdmin(safeUid);
+  }
+
+  const destinationRef = doc(db, resolvePrivilegedCollection(normalizedToRole), safeUid);
+  const [sourceSnap, destinationSnap] = await Promise.all([getDoc(sourceRef), getDoc(destinationRef)]);
+
+  if (!sourceSnap.exists()) {
+    throw createPrivilegedError('account-not-found', 'This privileged account no longer exists.');
+  }
+
+  const sourceData = sourceSnap.data();
+  const destinationData = destinationSnap.exists() ? destinationSnap.data() : null;
+  const resolvedCreatedAt =
+    destinationData?.createdAt ?? sourceData?.createdAt ?? serverTimestamp();
+
+  const batch = writeBatch(db);
+  batch.set(destinationRef, {
+    uid: safeUid,
+    name,
+    email,
+    createdAt: resolvedCreatedAt,
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(sourceRef);
+  await batch.commit();
+};
+
+export const revokePrivilegedUser = async (uid, role = 'admin') => {
+  const safeUid = validatePrivilegedUid(uid);
+
+  if (safeUid === auth.currentUser?.uid) {
+    throw createPrivilegedError('self-revoke', 'You cannot revoke your own active access.');
+  }
+
+  const normalizedRole = normalizePrivilegedRole(role);
+  if (normalizedRole === 'super-admin') {
+    await assertNotLastSuperAdmin(safeUid);
+  }
+
+  await deleteDoc(doc(db, resolvePrivilegedCollection(normalizedRole), safeUid));
 };
 
 export const createAdminUser = async (uid, data) => {
@@ -742,11 +849,7 @@ export const getPrivilegedUsers = async () => {
 
   const rows = [...mapRoleRows(superAdminSnap, 'super-admin'), ...mapRoleRows(adminSnap, 'admin')];
 
-  return rows.sort((a, b) => {
-    const aTime = a.createdAt?.seconds ?? 0;
-    const bTime = b.createdAt?.seconds ?? 0;
-    return bTime - aTime;
-  });
+  return rows.sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
 };
 
 export const getAdminUsers = async () => {
