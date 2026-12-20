@@ -15,17 +15,21 @@ import {
   Clock,
   Download,
   Dumbbell,
+  Eye,
+  EyeOff,
   FileText,
   Filter,
   Info,
   LayoutGrid,
   List,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   User,
   Users,
   X,
@@ -62,6 +66,52 @@ const SUBSCRIPTION_FILTER_OPTIONS = [
 const ENTRY_COST = 70;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const MANAGER_PIN_MAX_ATTEMPTS = 5;
+const MANAGER_PIN_COOLDOWN_MS = 30000;
+const MANAGER_PIN_STORAGE_KEY = 'mf_manager_approval_pin_guard';
+
+const initialManagerModalState = {
+  open: false,
+  log: null,
+  pin: '',
+  showPin: false,
+  error: '',
+  verifying: false,
+};
+
+const readManagerPinGuard = () => {
+  if (typeof window === 'undefined') return { count: 0, lockedUntilMs: 0 };
+  try {
+    const raw = sessionStorage.getItem(MANAGER_PIN_STORAGE_KEY);
+    if (!raw) return { count: 0, lockedUntilMs: 0 };
+    const parsed = JSON.parse(raw);
+    const count =
+      typeof parsed?.count === 'number' && Number.isFinite(parsed.count) && parsed.count > 0
+        ? Math.floor(parsed.count)
+        : 0;
+    const lockedUntilMs =
+      typeof parsed?.lockedUntilMs === 'number' &&
+      Number.isFinite(parsed.lockedUntilMs) &&
+      parsed.lockedUntilMs > 0
+        ? parsed.lockedUntilMs
+        : 0;
+    return { count, lockedUntilMs };
+  } catch {
+    return { count: 0, lockedUntilMs: 0 };
+  }
+};
+
+const writeManagerPinGuard = (guard) => {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(
+      MANAGER_PIN_STORAGE_KEY,
+      JSON.stringify({ count: guard.count, lockedUntilMs: guard.lockedUntilMs })
+    );
+  } catch {
+    // Ignore storage errors.
+  }
+};
 
 const CTRL_CHAR_CODES = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127,
@@ -195,7 +245,7 @@ function useModalBehavior(isOpen, onClose, disabled = false) {
 export default function GymLogsPage() {
   const { user } = useAuth();
   const { theme } = useTheme();
-  const { lockdownActive } = useLockdown();
+  const { lockdownActive, verifyLockdownPin } = useLockdown();
   const shouldReduce = useReducedMotion();
   const isDark = theme === 'dark';
 
@@ -222,6 +272,9 @@ export default function GymLogsPage() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportApprovalScope, setExportApprovalScope] = useState('approved');
   const [exportDateScope, setExportDateScope] = useState('today');
+  const [managerModal, setManagerModal] = useState(initialManagerModalState);
+  const [pinGuard, setPinGuard] = useState(() => readManagerPinGuard());
+  const [pinNowMs, setPinNowMs] = useState(() => Date.now());
 
   const [dailyPassMode, setDailyPassMode] = useState('walkin');
   const [searchTerm, setSearchTerm] = useState('');
@@ -325,6 +378,37 @@ export default function GymLogsPage() {
     setExportModalOpen(false);
   }, [lockdownActive]);
 
+  const closeManagerModal = useCallback(() => {
+    setManagerModal(initialManagerModalState);
+  }, []);
+
+  useEffect(() => {
+    if (!lockdownActive) {
+      setManagerModal(initialManagerModalState);
+    }
+  }, [lockdownActive]);
+
+  useEffect(() => {
+    if (!managerModal.open) return undefined;
+
+    const remaining = pinGuard.lockedUntilMs - Date.now();
+    if (remaining <= 0) return undefined;
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setPinNowMs(now);
+      if (now >= pinGuard.lockedUntilMs) {
+        clearInterval(interval);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [managerModal.open, pinGuard.lockedUntilMs]);
+
+  const pinCooldownRemainingMs = Math.max(0, pinGuard.lockedUntilMs - pinNowMs);
+  const pinCooldownActive = pinCooldownRemainingMs > 0;
+  const pinCooldownSeconds = Math.ceil(pinCooldownRemainingMs / 1000);
+
   const closeOverrideModal = useCallback(() => {
     setOverrideModal({ open: false, reason: '', error: '', context: 'create' });
   }, []);
@@ -336,6 +420,7 @@ export default function GymLogsPage() {
 
   useModalBehavior(overrideModal.open, closeOverrideModal, false);
   useModalBehavior(exportModalOpen, closeExportModal, downloading);
+  useModalBehavior(managerModal.open, closeManagerModal, managerModal.verifying);
 
   const selectedClient = useMemo(
     () => clients.find((entry) => entry.id === form.clientId) || null,
@@ -559,7 +644,7 @@ export default function GymLogsPage() {
     }
   };
 
-  const handleApprovalToggle = async (log) => {
+  const performApprovalToggle = async (log) => {
     if (approvingId || bulkApproving) return;
     setApprovingId(log.id);
     try {
@@ -574,6 +659,103 @@ export default function GymLogsPage() {
     } finally {
       setApprovingId(null);
     }
+  };
+
+  const handleApprovalToggle = (log) => {
+    if (approvingId || bulkApproving) return;
+    if (!log?.id) return;
+
+    if (lockdownActive) {
+      setPinNowMs(Date.now());
+      setManagerModal({
+        open: true,
+        log,
+        pin: '',
+        showPin: false,
+        error: '',
+        verifying: false,
+      });
+      return;
+    }
+
+    performApprovalToggle(log);
+  };
+
+  const handleManagerPinChange = (value) => {
+    const digits = String(value || '').replace(/\D/g, '').slice(0, 6);
+    setManagerModal((prev) => ({ ...prev, pin: digits, error: '' }));
+  };
+
+  const handleManagerPinCancel = () => {
+    if (managerModal.verifying) return;
+    setManagerModal(initialManagerModalState);
+  };
+
+  const handleManagerApprove = async (event) => {
+    event.preventDefault();
+    if (!managerModal.open || !managerModal.log || managerModal.verifying) return;
+
+    const currentGuard = readManagerPinGuard();
+    const now = Date.now();
+    setPinNowMs(now);
+
+    if (currentGuard.lockedUntilMs > now) {
+      const remainingSeconds = Math.ceil((currentGuard.lockedUntilMs - now) / 1000);
+      setManagerModal((prev) => ({
+        ...prev,
+        error: `Too many incorrect attempts. Try again in ${remainingSeconds}s.`,
+      }));
+      return;
+    }
+
+    if (!/^\d{6}$/.test(managerModal.pin)) {
+      setManagerModal((prev) => ({ ...prev, error: 'Enter the 6-digit manager PIN.' }));
+      return;
+    }
+
+    setManagerModal((prev) => ({ ...prev, verifying: true, error: '' }));
+
+    let isValid = false;
+    try {
+      isValid = Boolean(await verifyLockdownPin(managerModal.pin));
+    } catch {
+      isValid = false;
+    }
+
+    if (!isValid) {
+      const failedCount = currentGuard.lockedUntilMs > now ? currentGuard.count : currentGuard.count + 1;
+      const nextLockedUntilMs =
+        failedCount >= MANAGER_PIN_MAX_ATTEMPTS ? now + MANAGER_PIN_COOLDOWN_MS : 0;
+      const nextGuard = {
+        count: nextLockedUntilMs ? 0 : failedCount,
+        lockedUntilMs: nextLockedUntilMs,
+      };
+      writeManagerPinGuard(nextGuard);
+      setPinGuard(nextGuard);
+      setPinNowMs(now);
+
+      const errorMessage = nextLockedUntilMs
+        ? ''
+        : `Incorrect manager PIN. ${MANAGER_PIN_MAX_ATTEMPTS - failedCount} attempt${
+            MANAGER_PIN_MAX_ATTEMPTS - failedCount === 1 ? '' : 's'
+          } remaining.`;
+
+      setManagerModal((prev) => ({
+        ...prev,
+        pin: '',
+        verifying: false,
+        error: errorMessage,
+      }));
+      return;
+    }
+
+    const resetGuard = { count: 0, lockedUntilMs: 0 };
+    writeManagerPinGuard(resetGuard);
+    setPinGuard(resetGuard);
+
+    const targetLog = managerModal.log;
+    setManagerModal(initialManagerModalState);
+    await performApprovalToggle(targetLog);
   };
 
   const handleDeleteClick = (log) => {
@@ -1039,9 +1221,15 @@ export default function GymLogsPage() {
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
               ADMINISTRATION · FRONT DESK
             </p>
-            <h1 className="mt-1 text-2xl font-bold text-text-primary flex items-center gap-2.5">
+            <h1 className="mt-1 text-2xl font-bold text-text-primary flex flex-wrap items-center gap-2.5">
               <Dumbbell size={22} className="text-accent" aria-hidden="true" />
               Front-Desk Attendance
+              {lockdownActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-accent-subtle px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-accent">
+                  <Lock size={12} aria-hidden="true" />
+                  Lockdown Active
+                </span>
+              )}
             </h1>
             <p className="mt-1 text-sm text-text-secondary">
               Log walk-in daily passes, verify monthly check-ins, approve logs, and export owner reports.
@@ -1074,9 +1262,13 @@ export default function GymLogsPage() {
         </div>
       </Motion.div>
 
-      {/* 4-Tile KPI Strip */}
+      {/* KPI Strip */}
       <Motion.div {...fadeIn(0.04)}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            lockdownActive ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4'
+          }`}
+        >
           <div className="relative overflow-hidden rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
             <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
             <div className="flex items-center justify-between">
@@ -1121,20 +1313,22 @@ export default function GymLogsPage() {
             </p>
           </button>
 
-          <div className="rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-                Daily Pass Revenue
+          {!lockdownActive && (
+            <div className="rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
+                  Daily Pass Revenue
+                </p>
+                <span className="rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-secondary">
+                  ₱{ENTRY_COST}/pass
+                </span>
+              </div>
+              <p className="mt-1 text-2xl font-black tabular-nums text-accent">
+                ₱{kpiStats.dailyPassRevenue.toFixed(2)}
               </p>
-              <span className="rounded-full border border-border-subtle bg-surface-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-secondary">
-                ₱{ENTRY_COST}/pass
-              </span>
+              <p className="mt-0.5 text-xs text-text-muted">Collected today</p>
             </div>
-            <p className="mt-1 text-2xl font-black tabular-nums text-accent">
-              ₱{kpiStats.dailyPassRevenue.toFixed(2)}
-            </p>
-            <p className="mt-0.5 text-xs text-text-muted">Collected today</p>
-          </div>
+          )}
         </div>
       </Motion.div>
 
@@ -2345,6 +2539,164 @@ export default function GymLogsPage() {
             </div>
           </div>
         </div>,
+        document.body
+      ) : null}
+
+      {/* Portaled Manager PIN Confirmation Modal */}
+      {managerModal.open && managerModal.log && typeof document !== 'undefined' ? createPortal(
+        <Motion.div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4"
+          onClick={handleManagerPinCancel}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manager-approval-title"
+          initial={shouldReduce ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.18 }}
+        >
+          <Motion.div
+            className="my-auto w-full max-w-md flex flex-col overflow-hidden rounded-2xl bg-surface border border-border-subtle shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            initial={shouldReduce ? false : { opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.2 }}
+          >
+            <form onSubmit={handleManagerApprove} noValidate>
+              <div className="flex items-start justify-between gap-3 border-b border-border-subtle bg-surface-muted/50 px-5 py-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent">
+                    <ShieldCheck size={18} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 id="manager-approval-title" className="text-base font-bold text-text-primary">
+                      {managerModal.log.approved ? 'Remove Approval' : 'Approve Attendance'}
+                    </h3>
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-text-muted mt-0.5">
+                      Manager Verification Required
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={managerModal.verifying}
+                  aria-label="Cancel manager verification"
+                  onClick={handleManagerPinCancel}
+                  className="shrink-0 rounded-lg p-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-4 p-5 sm:p-6">
+                <div className="rounded-xl border border-border-subtle bg-surface-muted/60 p-4 space-y-1.5 text-xs">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-text-muted">Member</span>
+                    <span className="font-semibold text-text-primary text-right break-words [overflow-wrap:anywhere]">
+                      {formatOwnerDisplayName(managerModal.log.memberName)}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-text-muted">Category</span>
+                    <span className="font-semibold text-text-primary text-right">
+                      {getSubscriptionLabel(managerModal.log.subscriptionType)}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-text-muted">Date</span>
+                    <span className="font-semibold text-text-primary text-right tabular-nums">
+                      {formatDisplayDate(managerModal.log.date)}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-text-muted">Time In</span>
+                    <span className="font-semibold text-text-primary text-right tabular-nums">
+                      {managerModal.log.timeIn || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  Enter the 6-digit manager lockdown PIN to confirm this change. Lockdown will stay active.
+                </p>
+
+                <div>
+                  <label
+                    htmlFor="manager-approval-pin"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1.5"
+                  >
+                    Manager PIN
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="manager-approval-pin"
+                      type={managerModal.showPin ? 'text' : 'password'}
+                      value={managerModal.pin}
+                      onChange={(e) => handleManagerPinChange(e.target.value)}
+                      inputMode="numeric"
+                      maxLength={6}
+                      autoComplete="off"
+                      autoFocus
+                      disabled={managerModal.verifying || pinCooldownActive}
+                      placeholder="••••••"
+                      aria-invalid={!!managerModal.error}
+                      aria-describedby={managerModal.error ? 'manager-approval-error' : undefined}
+                      className={`w-full px-4 pr-12 py-2.5 rounded-xl bg-surface-subtle border text-text-primary placeholder:text-text-muted tracking-[0.35em] focus:outline-none focus:ring-2 focus:ring-red-500/25 focus:border-red-500 disabled:opacity-50 ${
+                        managerModal.error ? 'border-danger' : 'border-border-default'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setManagerModal((prev) => ({ ...prev, showPin: !prev.showPin }))
+                      }
+                      aria-label={managerModal.showPin ? 'Hide manager PIN' : 'Show manager PIN'}
+                      disabled={managerModal.verifying}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
+                    >
+                      {managerModal.showPin ? (
+                        <EyeOff size={16} aria-hidden="true" />
+                      ) : (
+                        <Eye size={16} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  {pinCooldownActive ? (
+                    <p
+                      role="alert"
+                      className="mt-1.5 text-xs font-medium text-danger tabular-nums"
+                    >
+                      Too many incorrect attempts. Try again in {pinCooldownSeconds}s.
+                    </p>
+                  ) : managerModal.error ? (
+                    <p id="manager-approval-error" role="alert" className="mt-1.5 text-xs text-danger">
+                      {managerModal.error}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex gap-3 border-t border-border-subtle bg-surface-muted/50 px-5 py-4 sm:px-6">
+                <button
+                  type="button"
+                  disabled={managerModal.verifying}
+                  onClick={handleManagerPinCancel}
+                  className="flex-1 py-2.5 rounded-xl border border-border-default bg-surface hover:bg-surface-muted disabled:opacity-50 text-text-secondary text-sm font-semibold transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={managerModal.verifying || pinCooldownActive || managerModal.pin.length !== 6}
+                  className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors"
+                >
+                  <Lock size={14} aria-hidden="true" />
+                  <span>{managerModal.verifying ? 'Verifying...' : 'Confirm'}</span>
+                </button>
+              </div>
+            </form>
+          </Motion.div>
+        </Motion.div>,
         document.body
       ) : null}
 

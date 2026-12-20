@@ -43,6 +43,11 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
 
   const visibleAdminLinks = getVisibleAdminLinks(isSuperAdmin);
 
+  // Force-close the drawer if lockdown mode activates while it is open.
+  useEffect(() => {
+    if (lockdownActive && isOpen) onClose();
+  }, [lockdownActive, isOpen, onClose]);
+
   // Lock body scroll and listen for Escape when open
   useEffect(() => {
     if (!isOpen) return;
@@ -78,7 +83,7 @@ export default function MobileNavDrawer({ isOpen, onClose }) {
     }
   };
 
-  if (!user) return null;
+  if (!user || lockdownActive) return null;
 
   return (
     <>

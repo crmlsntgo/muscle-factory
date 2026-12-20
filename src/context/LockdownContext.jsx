@@ -51,11 +51,18 @@ export function LockdownProvider({ children }) {
     return true;
   };
 
+  const verifyLockdownPin = (pin) => {
+    if (!lockdownActive) return false;
+    if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) return false;
+    return pin === lockdownPin;
+  };
+
   const value = {
     lockdownActive,
     activateLockdown,
     deactivateLockdown,
     unlockWithPin,
+    verifyLockdownPin,
   };
 
   return <LockdownContext.Provider value={value}>{children}</LockdownContext.Provider>;
