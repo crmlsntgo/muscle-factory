@@ -143,6 +143,16 @@ const parseLocalDate = (dateStr) => {
   return date;
 };
 
+const shiftLocalDateStr = (dateStr, deltaDays) => {
+  const parsed = parseLocalDate(dateStr);
+  if (!parsed) return getLocalTodayStr();
+  const shifted = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate() + deltaDays);
+  const y = shifted.getFullYear();
+  const m = String(shifted.getMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 const formatDisplayDate = (dateStr) => {
   const d = parseLocalDate(dateStr);
   if (!d) return '—';
@@ -278,6 +288,8 @@ export default function GymLogsPage() {
   const [pinNowMs, setPinNowMs] = useState(() => Date.now());
 
   const [dailyPassMode, setDailyPassMode] = useState('walkin');
+  const [todayDateStr, setTodayDateStr] = useState(() => getLocalTodayStr());
+  const [selectedDate, setSelectedDate] = useState(() => getLocalTodayStr());
   const [searchTerm, setSearchTerm] = useState('');
   const [subscriptionFilter, setSubscriptionFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('active');
@@ -301,6 +313,7 @@ export default function GymLogsPage() {
   const [formErrors, setFormErrors] = useState(initialFormErrors);
 
   const mountedRef = useRef(true);
+  const todayRef = useRef(todayDateStr);
   const memberSelectRef = useRef(null);
   const walkinInputRef = useRef(null);
   const overrideInputRef = useRef(null);
@@ -311,6 +324,38 @@ export default function GymLogsPage() {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const syncDayRollover = () => {
+      const currentToday = getLocalTodayStr();
+      if (currentToday === todayRef.current) return;
+      const prevToday = todayRef.current;
+      todayRef.current = currentToday;
+      setTodayDateStr(currentToday);
+      setSelectedDate((prevSelected) =>
+        prevSelected === prevToday ? currentToday : prevSelected
+      );
+    };
+
+    const intervalId = window.setInterval(syncDayRollover, 60000);
+    document.addEventListener('visibilitychange', syncDayRollover);
+    window.addEventListener('focus', syncDayRollover);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', syncDayRollover);
+      window.removeEventListener('focus', syncDayRollover);
+    };
+  }, []);
+
+  useEffect(() => {
+    setForm((prev) => (prev.date === todayDateStr ? prev : { ...prev, date: todayDateStr }));
+    setFormErrors((prev) => (prev.date ? { ...prev, date: '' } : prev));
+  }, [todayDateStr]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+    setEditingId(null);
+  }, [selectedDate]);
 
   const fetchLogs = useCallback(async ({ silent = false } = {}) => {
     if (silent) {
@@ -523,6 +568,7 @@ export default function GymLogsPage() {
   };
 
   const handleChange = (key, value) => {
+    if (key === 'date' && value !== todayDateStr) return;
     const nextVal =
       key === 'memberName'
         ? stripControlChars(value).slice(0, 80)
@@ -573,7 +619,9 @@ export default function GymLogsPage() {
       nextErrors.member = 'Select a registered member.';
     }
 
-    if (!parseLocalDate(form.date)) {
+    if (form.date !== todayDateStr) {
+      nextErrors.date = 'New check-ins can only be logged for today.';
+    } else if (!parseLocalDate(form.date)) {
       nextErrors.date = 'Select a valid check-in date.';
     }
     if (!isWalkInDailyPass && form.subscriptionType === 'monthly subscription' && !clientEligibility?.eligible) {
@@ -626,8 +674,9 @@ export default function GymLogsPage() {
       setForm((prev) => ({
         ...buildInitialForm(),
         subscriptionType: prev.subscriptionType,
-        date: prev.date,
+        date: todayDateStr,
       }));
+      if (selectedDate !== todayDateStr) setSelectedDate(todayDateStr);
       await fetchLogs({ silent: true });
     } catch (err) {
       console.error('Failed to record check-in');
@@ -911,7 +960,12 @@ export default function GymLogsPage() {
     setOverrideModal({ open: false, reason: '', error: '', context: 'create' });
   };
 
-  const todayDateStr = getLocalTodayStr();
+  const isViewingToday = selectedDate === todayDateStr;
+
+  const logsForSelectedDate = useMemo(
+    () => logs.filter((l) => l.date === selectedDate),
+    [logs, selectedDate]
+  );
 
   const statusCounts = useMemo(() => {
     const counts = {
@@ -922,7 +976,7 @@ export default function GymLogsPage() {
       approved: 0,
       voided: 0,
     };
-    logs.forEach((log) => {
+    logsForSelectedDate.forEach((log) => {
       if (log.status === 'void') {
         counts.voided += 1;
         return;
@@ -934,23 +988,31 @@ export default function GymLogsPage() {
       else counts.pending += 1;
     });
     return counts;
-  }, [logs]);
+  }, [logsForSelectedDate]);
+
+  const otherDaysPendingCount = useMemo(
+    () =>
+      logs.filter(
+        (l) => l.status !== 'void' && !l.approved && l.date !== selectedDate
+      ).length,
+    [logs, selectedDate]
+  );
 
   const kpiStats = useMemo(() => {
-    const todayLogs = logs.filter((l) => l.date === todayDateStr && l.status !== 'void');
-    const currentlyInGym = todayLogs.filter((l) => l.timeIn && !l.timeOut).length;
-    const totalToday = todayLogs.length;
+    const activeForDate = logsForSelectedDate.filter((l) => l.status !== 'void');
+    const currentlyInGym = activeForDate.filter((l) => l.timeIn && !l.timeOut).length;
+    const totalForDate = activeForDate.length;
     const pendingApproval = statusCounts.pending;
-    const dailyPassRevenue = todayLogs
+    const dailyPassRevenue = activeForDate
       .filter((l) => isDailyPass(l.subscriptionType))
       .reduce((sum) => sum + ENTRY_COST, 0);
 
-    return { currentlyInGym, totalToday, pendingApproval, dailyPassRevenue };
-  }, [logs, todayDateStr, statusCounts.pending]);
+    return { currentlyInGym, totalForDate, pendingApproval, dailyPassRevenue };
+  }, [logsForSelectedDate, statusCounts.pending]);
 
   const filteredLogs = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    return logs.filter((log) => {
+    return logsForSelectedDate.filter((log) => {
       const subscriptionType = (log.subscriptionType || '').toLowerCase();
       const memberName = (log.memberName || '').toLowerCase();
       const date = (log.date || '').toLowerCase();
@@ -983,7 +1045,7 @@ export default function GymLogsPage() {
         (isApproved ? 'approved' : 'pending').includes(term)
       );
     });
-  }, [logs, searchTerm, subscriptionFilter, statusFilter]);
+  }, [logsForSelectedDate, searchTerm, subscriptionFilter, statusFilter]);
 
   const visiblePendingLogs = useMemo(
     () => filteredLogs.filter((log) => log.status !== 'void' && !log.approved),
@@ -1041,7 +1103,7 @@ export default function GymLogsPage() {
   const exportReportRows = useMemo(() => {
     let base;
     if (exportDateScope === 'today') {
-      base = logs.filter((l) => l.status !== 'void' && l.date === todayDateStr);
+      base = logs.filter((l) => l.status !== 'void' && l.date === selectedDate);
     } else if (exportDateScope === 'filtered') {
       base = filteredLogs.filter((l) => l.status !== 'void');
     } else {
@@ -1052,7 +1114,7 @@ export default function GymLogsPage() {
       return base.filter((l) => !!l.approved);
     }
     return base;
-  }, [logs, filteredLogs, exportDateScope, exportApprovalScope, todayDateStr]);
+  }, [logs, filteredLogs, exportDateScope, exportApprovalScope, selectedDate]);
 
   const exportSummary = useMemo(() => {
     const approvedCount = exportReportRows.filter((l) => !!l.approved).length;
@@ -1096,7 +1158,7 @@ export default function GymLogsPage() {
       const approvalLabel = exportApprovalScope === 'approved' ? 'Approved Only' : 'All Active Logs';
       const dateLabel =
         exportDateScope === 'today'
-          ? `Today (${todayDateStr})`
+          ? `${isViewingToday ? 'Today' : formatDisplayDate(selectedDate)} (${selectedDate})`
           : exportDateScope === 'filtered'
             ? 'Current Filtered View'
             : 'All Active Dates';
@@ -1153,7 +1215,7 @@ export default function GymLogsPage() {
       pdf.setTextColor(220, 38, 38);
       pdf.text(`Total Daily Pass Revenue: PHP ${exportSummary.revenue.toFixed(2)}`, 40, totalY + 18);
 
-      pdf.save(`muscle-factory-attendance-${todayDateStr}.pdf`);
+      pdf.save(`muscle-factory-attendance-${selectedDate}.pdf`);
       toast.success('Attendance PDF report downloaded');
       setExportModalOpen(false);
     } catch {
@@ -1237,6 +1299,55 @@ export default function GymLogsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-stretch rounded-xl border border-border-subtle bg-surface shadow-sm">
+              <button
+                type="button"
+                onClick={() => setSelectedDate((prev) => shiftLocalDateStr(prev, -1))}
+                aria-label="Previous day"
+                title="Previous day"
+                className="inline-flex items-center justify-center rounded-l-xl px-2 py-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <DatePicker
+                value={selectedDate}
+                maxDate={todayDateStr}
+                ariaLabel="Select attendance date"
+                onChange={(next) =>
+                  setSelectedDate(next > todayDateStr ? todayDateStr : next)
+                }
+                className="min-w-[9.5rem] sm:min-w-[10.5rem]"
+                triggerClassName="w-full border-x border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium tabular-nums text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                triggerContentClassName="justify-center"
+                triggerDateFormat="numeric"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedDate((prev) => {
+                    const next = shiftLocalDateStr(prev, 1);
+                    return next > todayDateStr ? todayDateStr : next;
+                  })
+                }
+                disabled={isViewingToday}
+                aria-label="Next day"
+                title="Next day"
+                className="inline-flex items-center justify-center rounded-r-xl px-2 py-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            {!isViewingToday && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayDateStr)}
+                className="inline-flex items-center rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+              >
+                Back to Today
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => fetchLogs({ silent: true })}
@@ -1273,26 +1384,34 @@ export default function GymLogsPage() {
             <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">
-                Currently On Floor
+                {isViewingToday ? 'Currently On Floor' : 'Unclosed Entries'}
               </p>
               <span className="relative flex h-2.5 w-2.5" aria-hidden="true">
-                {kpiStats.currentlyInGym > 0 && (
+                {isViewingToday && kpiStats.currentlyInGym > 0 && (
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 )}
                 <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${kpiStats.currentlyInGym > 0 ? 'bg-emerald-500' : 'bg-text-muted/40'}`} />
               </span>
             </div>
             <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.currentlyInGym}</p>
-            <p className="mt-0.5 text-xs text-text-muted">Active check-ins today</p>
+            <p className={`mt-0.5 text-xs text-text-muted ${isViewingToday ? '' : 'tabular-nums'}`}>
+              {isViewingToday
+                ? 'Active check-ins today'
+                : `No time-out on ${formatDisplayDate(selectedDate)}`}
+            </p>
           </div>
 
           <div className="rounded-2xl bg-surface border border-border-subtle p-5 shadow-sm">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted flex items-center gap-1.5">
               <Clock size={14} aria-hidden="true" />
-              Total Today
+              {isViewingToday ? 'Total Today' : 'Total Logged'}
             </p>
-            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.totalToday}</p>
-            <p className="mt-0.5 text-xs text-text-muted">Arrivals logged</p>
+            <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">{kpiStats.totalForDate}</p>
+            <p className={`mt-0.5 text-xs text-text-muted ${isViewingToday ? '' : 'tabular-nums'}`}>
+              {isViewingToday
+                ? 'Arrivals logged'
+                : `On ${formatDisplayDate(selectedDate)}`}
+            </p>
           </div>
 
           <button
@@ -1311,6 +1430,11 @@ export default function GymLogsPage() {
             <p className="mt-0.5 text-xs text-text-muted">
               {kpiStats.pendingApproval > 0 ? 'Ready to review' : 'All approved'}
             </p>
+            {otherDaysPendingCount > 0 && (
+              <p className="mt-0.5 text-[11px] text-text-muted tabular-nums">
+                {otherDaysPendingCount} pending on other dates
+              </p>
+            )}
           </button>
 
           {!lockdownActive && (
@@ -1326,7 +1450,11 @@ export default function GymLogsPage() {
               <p className="mt-1 text-2xl font-black tabular-nums text-accent">
                 ₱{kpiStats.dailyPassRevenue.toFixed(2)}
               </p>
-              <p className="mt-0.5 text-xs text-text-muted">Collected today</p>
+              <p className={`mt-0.5 text-xs text-text-muted ${isViewingToday ? '' : 'tabular-nums'}`}>
+                {isViewingToday
+                  ? 'Collected today'
+                  : `Collected on ${formatDisplayDate(selectedDate)}`}
+              </p>
             </div>
           )}
         </div>
@@ -1649,6 +1777,8 @@ export default function GymLogsPage() {
                 <DatePicker
                   id="checkin-date"
                   value={form.date}
+                  minDate={todayDateStr}
+                  maxDate={todayDateStr}
                   onChange={(date) => handleChange('date', date)}
                   className="w-full"
                   triggerClassName={`${inputClass} ${formErrors.date ? 'border-danger focus:ring-danger' : ''}`}
@@ -1741,6 +1871,25 @@ export default function GymLogsPage() {
       {/* Attendance Log Card */}
       <Motion.div {...fadeIn(0.12)}>
         <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
+          {/* Date Context Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                isViewingToday
+                  ? 'border-border-subtle bg-surface-muted text-text-secondary'
+                  : 'border-amber-500/35 bg-[rgba(245,158,11,0.1)] text-amber-600'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${isViewingToday ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              />
+              {isViewingToday
+                ? `Attendance for Today · ${formatDisplayDate(selectedDate)}`
+                : `Viewing Past Date · ${formatDisplayDate(selectedDate)}`}
+            </span>
+          </div>
+
           {/* Toolbar Row */}
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-muted p-1 border border-border-subtle overflow-visible">
@@ -1802,7 +1951,7 @@ export default function GymLogsPage() {
                     setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
                     setCurrentPage(1);
                   }}
-                  placeholder="Search member, date..."
+                  placeholder="Search member, time..."
                   className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
                 />
                 {searchTerm ? (
@@ -1875,7 +2024,31 @@ export default function GymLogsPage() {
           ) : filteredLogs.length === 0 ? (
             <div className="p-12 text-center text-text-muted">
               <Info size={30} className="mx-auto mb-2 opacity-60" aria-hidden="true" />
-              {statusFilter === 'active' && statusCounts.active === 0 && statusCounts.voided > 0 ? (
+              {logsForSelectedDate.length === 0 ? (
+                isViewingToday ? (
+                  <>
+                    <p className="font-semibold text-sm text-text-primary">No check-ins recorded today yet.</p>
+                    <p className="text-xs mt-1">New walk-ins and monthly check-ins will appear here.</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold text-sm text-text-primary tabular-nums">
+                      No attendance records for {formatDisplayDate(selectedDate)}.
+                    </p>
+                    <p className="text-xs mt-1 mb-4">Use the date switcher above to browse another day.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(todayDateStr);
+                        setCurrentPage(1);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-border-default bg-surface px-4 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-accent hover:text-accent"
+                    >
+                      Back to Today
+                    </button>
+                  </>
+                )
+              ) : statusFilter === 'active' && statusCounts.active === 0 && statusCounts.voided > 0 ? (
                 <>
                   <p className="font-semibold text-sm text-text-primary">No active attendance records yet.</p>
                   <p className="text-xs mt-1 mb-4 tabular-nums">
@@ -2259,6 +2432,7 @@ export default function GymLogsPage() {
                               <input
                                 type="date"
                                 value={editForm.date}
+                                max={todayDateStr}
                                 onChange={(e) => handleEditChange('date', e.target.value)}
                                 className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
                               />
@@ -2788,7 +2962,7 @@ export default function GymLogsPage() {
                     </label>
                     <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-subtle bg-surface-muted p-1">
                       {[
-                        { id: 'today', label: 'Today' },
+                        { id: 'today', label: isViewingToday ? 'Today' : formatDisplayDate(selectedDate) },
                         { id: 'filtered', label: 'Filtered View' },
                         { id: 'all', label: 'All Dates' },
                       ].map((opt) => (

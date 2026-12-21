@@ -96,11 +96,14 @@ export default function DatePicker({
 
   const maxDateObj = parseLocalYMD(maxDate);
   const minDateObj = parseLocalYMD(minDate);
+  const minDateYMD = minDateObj ? formatLocalYMD(minDateObj) : '';
+  const maxDateYMD = maxDateObj ? formatLocalYMD(maxDateObj) : '';
 
   const inBounds = (dateObj) => {
     if (!dateObj) return false;
-    if (maxDateObj && dateObj > maxDateObj) return false;
-    if (minDateObj && dateObj < minDateObj) return false;
+    const ymd = formatLocalYMD(dateObj);
+    if (maxDateYMD && ymd > maxDateYMD) return false;
+    if (minDateYMD && ymd < minDateYMD) return false;
     return true;
   };
 
@@ -116,7 +119,15 @@ export default function DatePicker({
     handleSelect(today);
   };
 
+  const blankDays = new Date(viewYear, viewMonth, 1).getDay();
+  const totalDays = daysInMonth(viewYear, viewMonth);
+  const prevMonthLastYMD = formatLocalYMD(new Date(viewYear, viewMonth, 0));
+  const nextMonthFirstYMD = formatLocalYMD(new Date(viewYear, viewMonth + 1, 1));
+  const isPrevMonthDisabled = Boolean(minDateYMD) && prevMonthLastYMD < minDateYMD;
+  const isNextMonthDisabled = Boolean(maxDateYMD) && nextMonthFirstYMD > maxDateYMD;
+
   const prevMonth = () => {
+    if (isPrevMonthDisabled) return;
     if (viewMonth === 0) {
       setViewMonth(11);
       setViewYear((prev) => prev - 1);
@@ -126,6 +137,7 @@ export default function DatePicker({
   };
 
   const nextMonth = () => {
+    if (isNextMonthDisabled) return;
     if (viewMonth === 11) {
       setViewMonth(0);
       setViewYear((prev) => prev + 1);
@@ -157,9 +169,6 @@ export default function DatePicker({
       document.removeEventListener('keydown', handleEscape);
     };
   }, [open]);
-
-  const blankDays = new Date(viewYear, viewMonth, 1).getDay();
-  const totalDays = daysInMonth(viewYear, viewMonth);
 
   const triggerValue = value
     ? (triggerDateFormat === 'numeric' ? numericLocal(parseLocalYMD(value)) : friendlyLocal(parseLocalYMD(value)))
@@ -215,8 +224,9 @@ export default function DatePicker({
               <button
                 type="button"
                 aria-label="Previous month"
+                disabled={isPrevMonthDisabled}
                 onClick={prevMonth}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-text-secondary"
               >
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -226,8 +236,9 @@ export default function DatePicker({
               <button
                 type="button"
                 aria-label="Next month"
+                disabled={isNextMonthDisabled}
                 onClick={nextMonth}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-text-secondary"
               >
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
