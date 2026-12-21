@@ -299,14 +299,14 @@ export default function Sidebar() {
             {menuOpen && (
               <div
                 ref={menuRef}
-                className="card-base absolute bottom-full left-3 right-3 mb-2 z-[9999] md:left-full md:right-auto md:bottom-2 md:mb-0 md:ml-3 w-auto md:w-56 p-1.5 shadow-2xl border border-border-default bg-surface"
+                className="absolute bottom-full left-3 right-3 mb-2 z-[9999] md:left-full md:right-auto md:bottom-2 md:mb-0 md:ml-2 w-auto md:w-44 rounded-xl p-1.5 shadow-2xl border border-border-default bg-surface whitespace-nowrap transition-colors"
                 role="menu"
               >
                 <button
                   type="button"
                   onClick={toggleTheme}
                   aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                  className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
                   role="menuitem"
                 >
                   {theme === 'dark' ? (
@@ -320,7 +320,7 @@ export default function Sidebar() {
                 <button
                   type="button"
                   onClick={() => navigate('/profile')}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                  className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
                   role="menuitem"
                 >
                   <FaUserCircle className="text-accent shrink-0" />
@@ -331,7 +331,7 @@ export default function Sidebar() {
                   <button
                     type="button"
                     onClick={() => navigate('/admin-control')}
-                    className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                    className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
                     role="menuitem"
                   >
                     <FaUserShield className="text-accent shrink-0" />
@@ -343,7 +343,7 @@ export default function Sidebar() {
                   <button
                     type="button"
                     onClick={() => navigate('/admin-users')}
-                    className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                    className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
                     role="menuitem"
                   >
                     <FaUserShield className="text-accent shrink-0" />
@@ -359,7 +359,7 @@ export default function Sidebar() {
                     setMenuOpen(false);
                     setLogoutModalOpen(true);
                   }}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-danger hover:bg-danger-subtle transition-colors text-left font-medium"
+                  className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-danger hover:bg-danger-subtle transition-colors text-left font-medium"
                   role="menuitem"
                 >
                   <FaSignOutAlt className="shrink-0" />
