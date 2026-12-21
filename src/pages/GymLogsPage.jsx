@@ -159,6 +159,18 @@ const formatDisplayDate = (dateStr) => {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
+const formatTimeDisplay = (timeStr, format) => {
+  if (!timeStr) return '—';
+  if (format === '24h') return timeStr;
+  const match = TIME_RE.exec(String(timeStr).trim());
+  if (!match) return timeStr;
+  const hours = Number(match[1]);
+  const minutes = match[2];
+  const period = hours >= 12 ? 'PM' : 'AM';
+  const displayHour = hours % 12 === 0 ? 12 : hours % 12;
+  return `${displayHour}:${minutes} ${period}`;
+};
+
 const computeSessionDuration = (timeIn, timeOut) => {
   if (typeof timeIn !== 'string' || typeof timeOut !== 'string') return null;
   const inMatch = TIME_RE.exec(timeIn.trim());
@@ -213,6 +225,28 @@ const getSubscriptionLabel = (value) => {
 };
 
 const isDailyPass = (value) => String(value || '').toLowerCase() === 'daily pass';
+
+const CATEGORY_BADGE_BASE = 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium';
+
+const CategoryBadge = ({ subscriptionType, isVoid }) => {
+  if (!isDailyPass(subscriptionType)) {
+    return (
+      <span className={`${CATEGORY_BADGE_BASE} border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300`}>
+        Monthly
+      </span>
+    );
+  }
+  return (
+    <span className={`${CATEGORY_BADGE_BASE} border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300`}>
+      <span>Daily Pass</span>
+      {!isVoid && (
+        <span className="border-l border-amber-500/30 pl-1.5 ml-1.5 tabular-nums font-semibold">
+          +₱{ENTRY_COST}
+        </span>
+      )}
+    </span>
+  );
+};
 
 const buildInitialForm = () => ({
   clientId: '',
@@ -288,6 +322,14 @@ export default function GymLogsPage() {
   const [pinNowMs, setPinNowMs] = useState(() => Date.now());
 
   const [dailyPassMode, setDailyPassMode] = useState('walkin');
+  const [timeFormat, setTimeFormat] = useState(() => {
+    try {
+      const stored = localStorage.getItem('mf_gym_logs_time_format');
+      return stored === '12h' || stored === '24h' ? stored : '24h';
+    } catch {
+      return '24h';
+    }
+  });
   const [todayDateStr, setTodayDateStr] = useState(() => getLocalTodayStr());
   const [selectedDate, setSelectedDate] = useState(() => getLocalTodayStr());
   const [searchTerm, setSearchTerm] = useState('');
@@ -356,6 +398,16 @@ export default function GymLogsPage() {
     setCurrentPage(1);
     setEditingId(null);
   }, [selectedDate]);
+
+  const handleTimeFormatChange = (nextFormat) => {
+    if (nextFormat !== '12h' && nextFormat !== '24h') return;
+    setTimeFormat(nextFormat);
+    try {
+      localStorage.setItem('mf_gym_logs_time_format', nextFormat);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   const fetchLogs = useCallback(async ({ silent = false } = {}) => {
     if (silent) {
@@ -1668,7 +1720,7 @@ export default function GymLogsPage() {
                   <span>
                     <strong>Open Check-in:</strong> {formatOwnerDisplayName(selectedClient?.name)} checked in on{' '}
                     {formatDisplayDate(openCheckInForSelected.date)} at{' '}
-                    <strong className="tabular-nums">{openCheckInForSelected.timeIn || 'earlier'}</strong> without checking out.
+                    <strong className="tabular-nums">{openCheckInForSelected.timeIn ? formatTimeDisplay(openCheckInForSelected.timeIn, timeFormat) : 'earlier'}</strong> without checking out.
                   </span>
                 </div>
                 <button
@@ -1871,28 +1923,9 @@ export default function GymLogsPage() {
       {/* Attendance Log Card */}
       <Motion.div {...fadeIn(0.12)}>
         <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
-          {/* Date Context Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                isViewingToday
-                  ? 'border-border-subtle bg-surface-muted text-text-secondary'
-                  : 'border-amber-500/35 bg-[rgba(245,158,11,0.1)] text-amber-600'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-1.5 w-1.5 rounded-full ${isViewingToday ? 'bg-emerald-500' : 'bg-amber-500'}`}
-              />
-              {isViewingToday
-                ? `Attendance for Today · ${formatDisplayDate(selectedDate)}`
-                : `Viewing Past Date · ${formatDisplayDate(selectedDate)}`}
-            </span>
-          </div>
-
-          {/* Toolbar Row */}
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-muted p-1 border border-border-subtle overflow-visible">
+          {/* Toolbar Row 1: Status Tabs + Date Context Pill */}
+          <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-1 flex-nowrap overflow-x-auto max-w-full rounded-xl bg-surface-muted p-1 border border-border-subtle">
               {[
                 { id: 'active', label: 'All Active', count: statusCounts.active },
                 { id: 'present', label: 'In Gym', count: statusCounts.present },
@@ -1920,56 +1953,96 @@ export default function GymLogsPage() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
-                <select
-                  aria-label="Filter by subscription category"
-                  value={subscriptionFilter}
-                  onChange={(e) => {
-                    setSubscriptionFilter(e.target.value);
+            <span
+              className={`shrink-0 self-start lg:self-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                isViewingToday
+                  ? 'border-border-subtle bg-surface-muted text-text-secondary'
+                  : 'border-amber-500/35 bg-[rgba(245,158,11,0.1)] text-amber-600'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${isViewingToday ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              />
+              {isViewingToday
+                ? `Attendance for Today · ${formatDisplayDate(selectedDate)}`
+                : `Viewing Past Date · ${formatDisplayDate(selectedDate)}`}
+            </span>
+          </div>
+
+          {/* Toolbar Row 2: Search & Category Filter + View Toggles */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={15} aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search attendance logs"
+                maxLength={80}
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
+                  setCurrentPage(1);
+                }}
+                placeholder="Search member, time..."
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchTerm('');
                     setCurrentPage(1);
                   }}
-                  className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
                 >
-                  {SUBSCRIPTION_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
 
-              <div className="relative flex-1 sm:w-60 sm:flex-none">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={15} aria-hidden="true" />
-                <input
-                  type="text"
-                  aria-label="Search attendance logs"
-                  maxLength={80}
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
-                    setCurrentPage(1);
-                  }}
-                  placeholder="Search member, time..."
-                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
-                />
-                {searchTerm ? (
+            <div className="relative shrink-0">
+              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
+              <select
+                aria-label="Filter by subscription category"
+                value={subscriptionFilter}
+                onChange={(e) => {
+                  setSubscriptionFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
+              >
+                {SUBSCRIPTION_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 sm:ml-auto shrink-0">
+              <div
+                role="group"
+                aria-label="Time format"
+                className="inline-flex shrink-0 rounded-xl border border-border-subtle bg-surface-muted p-1"
+              >
+                {['12h', '24h'].map((option) => (
                   <button
+                    key={option}
                     type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearchTerm('');
-                      setCurrentPage(1);
-                    }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                    aria-pressed={timeFormat === option}
+                    aria-label={`Use ${option} time format`}
+                    onClick={() => handleTimeFormatChange(option)}
+                    className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
+                      timeFormat === option ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+                    }`}
                   >
-                    <X size={14} aria-hidden="true" />
+                    {option}
                   </button>
-                ) : null}
+                ))}
               </div>
 
-              <div className="hidden md:inline-flex rounded-xl border border-border-subtle bg-surface-muted p-1">
+              <div className="hidden md:inline-flex shrink-0 rounded-xl border border-border-subtle bg-surface-muted p-1">
                 <button
                   type="button"
                   aria-pressed={viewMode === 'table'}
@@ -2229,8 +2302,11 @@ export default function GymLogsPage() {
                                   )}
                                 </div>
                                 <p className="text-xs text-text-muted tabular-nums">
-                                  {formatDisplayDate(log.date)} · {getSubscriptionLabel(log.subscriptionType)}
+                                  {formatDisplayDate(log.date)}
                                 </p>
+                                <div className="mt-1">
+                                  <CategoryBadge subscriptionType={log.subscriptionType} isVoid={isVoid} />
+                                </div>
                               </div>
                             </div>
                             <div className="shrink-0">{statusBadge(isVoid, isOpen)}</div>
@@ -2238,8 +2314,8 @@ export default function GymLogsPage() {
 
                           <div className="mt-3 flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-surface border border-border-subtle tabular-nums">
                             <div className="flex items-center gap-3">
-                              <span><strong className="text-text-muted">In:</strong> {log.timeIn || '—'}</span>
-                              <span><strong className="text-text-muted">Out:</strong> {log.timeOut || '—'}</span>
+                              <span><strong className="text-text-muted">In:</strong> {formatTimeDisplay(log.timeIn, timeFormat)}</span>
+                              <span><strong className="text-text-muted">Out:</strong> {formatTimeDisplay(log.timeOut, timeFormat)}</span>
                               {duration && <span className="text-text-muted">({duration})</span>}
                             </div>
 
@@ -2412,9 +2488,7 @@ export default function GymLogsPage() {
                               </div>
                             ) : (
                               <div className="inline-flex items-center gap-1.5">
-                                <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
-                                  {isDailyPass(log.subscriptionType) ? 'Daily Pass' : 'Monthly'}
-                                </span>
+                                <CategoryBadge subscriptionType={log.subscriptionType} isVoid={isVoid} />
                                 {log.membershipOverride && (
                                   <span
                                     className="inline-flex rounded-full bg-[rgba(245,158,11,0.14)] border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-500"
@@ -2450,7 +2524,7 @@ export default function GymLogsPage() {
                                 className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
                               />
                             ) : (
-                              log.timeIn || '—'
+                              formatTimeDisplay(log.timeIn, timeFormat)
                             )}
                           </td>
 
@@ -2474,7 +2548,7 @@ export default function GymLogsPage() {
                                 <span>{checkingOutId === log.id ? 'Saving...' : 'Check Out'}</span>
                               </button>
                             ) : (
-                              log.timeOut || '—'
+                              formatTimeDisplay(log.timeOut, timeFormat)
                             )}
                           </td>
 
@@ -2784,7 +2858,7 @@ export default function GymLogsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <span className="text-text-muted">Time In</span>
                     <span className="font-semibold text-text-primary text-right tabular-nums">
-                      {managerModal.log.timeIn || '—'}
+                      {formatTimeDisplay(managerModal.log.timeIn, timeFormat)}
                     </span>
                   </div>
                 </div>
