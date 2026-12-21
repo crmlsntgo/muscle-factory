@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useTheme } from '../context/useTheme';
 import { getFoodLogs, saveFoodLog, deleteFoodLog, getCustomFoods, createCustomFood, updateCustomFood, deleteCustomFood, getUserGoal, getUserClient } from '../services/firestoreService';
 import { FOOD_DATABASE, FOOD_CATEGORIES } from '../utils/foodDatabase';
-import { formatNumber, todayString } from '../utils/formatters';
+import { formatNumber } from '../utils/formatters';
 import { resolveUserTargets } from '../utils/resolveUserTargets';
+import { calculateMealSplit } from '../utils/mealSplit';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import HelpTip from '../components/Common/HelpTip';
 import toast from 'react-hot-toast';
@@ -19,6 +21,44 @@ const MEASUREMENT_TYPES = [
   { value: 'serving', label: 'Serving' },
   { value: 'piece', label: 'Piece' },
 ];
+
+const MEAL_SLOTS = [
+  { id: 'breakfast', label: 'Breakfast' },
+  { id: 'lunch', label: 'Lunch' },
+  { id: 'dinner', label: 'Dinner' },
+  { id: 'snack', label: 'Snacks' },
+];
+
+const MEAL_IDS = MEAL_SLOTS.map((slot) => slot.id);
+
+const ITEMS_PER_PAGE = 12;
+
+const NUTRITION_SYNC_SIGNAL_KEY = 'nutrition_sync_signal';
+
+const normalizeMealType = (value) => {
+  const raw = String(value || '').trim().toLowerCase();
+  return MEAL_IDS.includes(raw) ? raw : null;
+};
+
+const getDefaultMealSlot = () => {
+  const hour = new Date().getHours();
+  if (hour < 11) return 'breakfast';
+  if (hour < 16) return 'lunch';
+  if (hour < 21) return 'dinner';
+  return 'snack';
+};
+
+const broadcastFoodLogSync = () => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      NUTRITION_SYNC_SIGNAL_KEY,
+      `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    );
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const FOOD_CATEGORY_OPTIONS = [...FOOD_CATEGORIES.filter((category) => category !== 'All'), 'Other'];
 
@@ -158,6 +198,8 @@ export default function FoodLogPage() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [selectedItems, setSelectedItems] = useState({});
+  const [activeMealSlot, setActiveMealSlot] = useState(getDefaultMealSlot);
+  const [currentPage, setCurrentPage] = useState(1);
   const [resolvedTargets, setResolvedTargets] = useState(() => resolveUserTargets(null, null));
   const [saving, setSaving] = useState(false);
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, foodName: '' });
@@ -183,6 +225,7 @@ export default function FoodLogPage() {
   const servingSizeRef = useRef(null);
   const servingUnitRef = useRef(null);
   const caloriesRef = useRef(null);
+  const addFoodRef = useRef(null);
   const mountedRef = useRef(true);
 
   const currentUserId = activeUserId || user?.uid;
@@ -199,7 +242,7 @@ export default function FoodLogPage() {
     if (!mountedRef.current) return;
     try {
       const [logsResult, customFoodsResult, goalResult, clientResult] = await Promise.allSettled([
-        getFoodLogs(currentUserId, todayString()),
+        getFoodLogs(currentUserId, localTodayYMD()),
         getCustomFoods(user?.uid || currentUserId),
         getUserGoal(currentUserId),
         getUserClient(currentUserId),
@@ -274,6 +317,28 @@ export default function FoodLogPage() {
     return matchesSearch && matchesCategory && matchesSource;
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredFoods.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedFoods = filteredFoods.slice(
+    (safePage - 1) * ITEMS_PER_PAGE,
+    safePage * ITEMS_PER_PAGE
+  );
+  const pageStart = filteredFoods.length === 0 ? 0 : (safePage - 1) * ITEMS_PER_PAGE + 1;
+  const pageEnd = Math.min(safePage * ITEMS_PER_PAGE, filteredFoods.length);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory, sourceFilter]);
+
+  const scrollToAddFood = () => {
+    addFoodRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleSelectMealSlot = (slotId) => {
+    setActiveMealSlot(normalizeMealType(slotId) || getDefaultMealSlot());
+    scrollToAddFood();
+  };
+
   const handleToggleSelect = (food) => {
     setSelectedItems((prev) => {
       if (prev[food.id]) {
@@ -283,8 +348,33 @@ export default function FoodLogPage() {
       }
       return {
         ...prev,
-        [food.id]: { food, amount: getDefaultAmountForFood(food), error: '' },
+        [food.id]: {
+          food,
+          amount: getDefaultAmountForFood(food),
+          mealType: normalizeMealType(activeMealSlot) || getDefaultMealSlot(),
+          error: '',
+        },
       };
+    });
+  };
+
+  const handleBatchMealChange = (slotId) => {
+    const normalized = normalizeMealType(slotId) || 'snack';
+    setActiveMealSlot(normalized);
+    setSelectedItems((prev) => {
+      const next = {};
+      Object.entries(prev).forEach(([id, item]) => {
+        next[id] = { ...item, mealType: normalized };
+      });
+      return next;
+    });
+  };
+
+  const handleItemMealChange = (id, slotId) => {
+    const normalized = normalizeMealType(slotId) || 'snack';
+    setSelectedItems((prev) => {
+      if (!prev[id]) return prev;
+      return { ...prev, [id]: { ...prev[id], mealType: normalized } };
     });
   };
 
@@ -532,8 +622,9 @@ export default function FoodLogPage() {
         entries.map((item) =>
           saveFoodLog({
             userId: currentUserId,
-            date: todayString(),
+            date: localTodayYMD(),
             ...computeLogEntry(item.food, Number(item.amount)),
+            mealType: normalizeMealType(item.mealType || activeMealSlot),
           })
         )
       );
@@ -563,6 +654,7 @@ export default function FoodLogPage() {
           `Logged ${succeededIds.length} of ${entries.length}. Fix or retry the remaining items.`
         );
       }
+      broadcastFoodLogSync();
       await fetchLogs();
     } catch {
       toast.error('Failed to log foods');
@@ -583,6 +675,7 @@ export default function FoodLogPage() {
       await deleteFoodLog(deleteModal.logId);
       toast.success('Food log deleted!');
       setDeleteModal({ open: false, logId: null, foodName: '' });
+      broadcastFoodLogSync();
       await fetchLogs();
     } catch {
       toast.error('Failed to delete');
@@ -642,6 +735,82 @@ export default function FoodLogPage() {
   const isOverTarget = caloriesRemaining < 0;
   const batchNewCalories = totals.calories + batchPreview.calories;
   const batchRemaining = targetCalories - batchNewCalories;
+
+  const mealSplit = useMemo(() => {
+    if (!hasTarget) return null;
+    const result = calculateMealSplit({
+      targetMacros,
+      goalType: resolvedTargets.goalType,
+    });
+    return result?.meals?.length ? result : null;
+  }, [hasTarget, targetMacros, resolvedTargets.goalType]);
+
+  const mealTargets = useMemo(() => {
+    if (!mealSplit) return {};
+    const targets = {};
+    mealSplit.meals.forEach((meal) => {
+      if (meal.role === 'snack' || meal.role === 'peri' || meal.role === 'evening' || meal.id === 'snack') {
+        const existing = targets.snack;
+        targets.snack = {
+          calories: (existing?.calories || 0) + toSafeNum(meal.calories),
+          protein: (existing?.protein || 0) + toSafeNum(meal.protein),
+          carbs: (existing?.carbs || 0) + toSafeNum(meal.carbs),
+          fats: (existing?.fats || 0) + toSafeNum(meal.fats),
+        };
+        return;
+      }
+      if (MEAL_IDS.includes(meal.id)) {
+        targets[meal.id] = {
+          calories: toSafeNum(meal.calories),
+          protein: toSafeNum(meal.protein),
+          carbs: toSafeNum(meal.carbs),
+          fats: toSafeNum(meal.fats),
+        };
+      }
+    });
+    return targets;
+  }, [mealSplit]);
+
+  const mealGroups = useMemo(() => {
+    const grouped = {};
+    MEAL_IDS.forEach((id) => {
+      grouped[id] = { calories: 0, protein: 0, carbs: 0, fats: 0, items: [] };
+    });
+    const uncategorized = { calories: 0, protein: 0, carbs: 0, fats: 0, items: [] };
+
+    logs.forEach((log) => {
+      const slot = normalizeMealType(log.mealType);
+      const bucket = slot ? grouped[slot] : uncategorized;
+      bucket.items.push(log);
+      bucket.calories += toSafeNum(log.calories);
+      bucket.protein += toSafeNum(log.protein);
+      bucket.carbs += toSafeNum(log.carbs);
+      bucket.fats += toSafeNum(log.fats);
+    });
+
+    const sections = MEAL_SLOTS.map((slot) => ({
+      ...slot,
+      ...grouped[slot.id],
+      target: mealTargets[slot.id] || null,
+    }));
+
+    if (uncategorized.items.length > 0) {
+      sections.push({
+        id: 'other',
+        label: 'Other / Uncategorized',
+        ...uncategorized,
+        target: null,
+        uncategorized: true,
+      });
+    }
+
+    return sections;
+  }, [logs, mealTargets]);
+
+  const mealProgressPct = (value, target) => {
+    if (!target || target <= 0) return 0;
+    return Math.min(100, (value / target) * 100);
+  };
 
   const shouldReduce = useReducedMotion();
   const fadeIn = (delay = 0) =>
@@ -714,15 +883,23 @@ export default function FoodLogPage() {
         <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">Today's Totals <HelpTip term="dailyTarget" /></h2>
-            <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
-              {logs.length} {logs.length === 1 ? 'item' : 'items'} logged
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
+                {logs.length} {logs.length === 1 ? 'item' : 'items'} logged
+              </span>
+              <Link
+                to="/nutrition"
+                className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary transition-colors hover:text-accent"
+              >
+                View trends &amp; breakdown →
+              </Link>
+            </div>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="relative overflow-hidden rounded-xl border border-red-500/30 bg-surface-muted p-4">
               <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-red-600" />
               <p className="text-text-muted text-xs">Calories</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-text-primary">{formatNumber(totals.calories)}</p>
+              <p className={`mt-1 text-2xl font-bold tabular-nums ${hasTarget && isOverTarget ? 'text-danger' : 'text-text-primary'}`}>{formatNumber(totals.calories)}</p>
               {hasTarget ? (
                 <p className={`text-xs tabular-nums ${isOverTarget ? 'font-semibold text-danger' : 'text-text-muted'}`}>
                   of {formatNumber(targetCalories)} kcal ({isOverTarget ? `${formatNumber(Math.abs(caloriesRemaining))} over` : `${formatNumber(caloriesRemaining)} left`})
@@ -730,36 +907,77 @@ export default function FoodLogPage() {
               ) : (
                 <p className="text-xs text-text-muted tabular-nums">kcal</p>
               )}
+              {hasTarget ? (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${isOverTarget ? 'bg-danger' : 'bg-red-600'}`}
+                    style={{ width: `${mealProgressPct(totals.calories, targetCalories)}%` }}
+                  />
+                </div>
+              ) : null}
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.protein }} aria-hidden="true" />
                 Protein
               </p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.protein).toFixed(1)}g</p>
+              <p className={`mt-1 text-xl font-bold tabular-nums ${hasTarget && targetMacros.protein > 0 && totals.protein > targetMacros.protein ? 'text-danger' : 'text-text-primary'}`}>{toSafeNum(totals.protein).toFixed(1)}g</p>
               <p className="text-xs text-text-muted tabular-nums">
                 {hasTarget ? `/ ${formatNumber(targetMacros.protein)}g` : 'grams'}
               </p>
+              {hasTarget && targetMacros.protein > 0 ? (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${mealProgressPct(totals.protein, targetMacros.protein)}%`,
+                      backgroundColor: totals.protein > targetMacros.protein ? 'var(--color-danger)' : macroColors.protein,
+                    }}
+                  />
+                </div>
+              ) : null}
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.carbs }} aria-hidden="true" />
                 Carbs
               </p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.carbs).toFixed(1)}g</p>
+              <p className={`mt-1 text-xl font-bold tabular-nums ${hasTarget && targetMacros.carbs > 0 && totals.carbs > targetMacros.carbs ? 'text-danger' : 'text-text-primary'}`}>{toSafeNum(totals.carbs).toFixed(1)}g</p>
               <p className="text-xs text-text-muted tabular-nums">
                 {hasTarget ? `/ ${formatNumber(targetMacros.carbs)}g` : 'grams'}
               </p>
+              {hasTarget && targetMacros.carbs > 0 ? (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${mealProgressPct(totals.carbs, targetMacros.carbs)}%`,
+                      backgroundColor: totals.carbs > targetMacros.carbs ? 'var(--color-danger)' : macroColors.carbs,
+                    }}
+                  />
+                </div>
+              ) : null}
             </div>
             <div className="bg-surface-muted rounded-xl border border-border-subtle p-4">
               <p className="text-text-muted text-xs flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: macroColors.fats }} aria-hidden="true" />
                 Fats
               </p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-text-primary">{toSafeNum(totals.fats).toFixed(1)}g</p>
+              <p className={`mt-1 text-xl font-bold tabular-nums ${hasTarget && targetMacros.fats > 0 && totals.fats > targetMacros.fats ? 'text-danger' : 'text-text-primary'}`}>{toSafeNum(totals.fats).toFixed(1)}g</p>
               <p className="text-xs text-text-muted tabular-nums">
                 {hasTarget ? `/ ${formatNumber(targetMacros.fats)}g` : 'grams'}
               </p>
+              {hasTarget && targetMacros.fats > 0 ? (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${mealProgressPct(totals.fats, targetMacros.fats)}%`,
+                      backgroundColor: totals.fats > targetMacros.fats ? 'var(--color-danger)' : macroColors.fats,
+                    }}
+                  />
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="mt-4">
@@ -797,60 +1015,119 @@ export default function FoodLogPage() {
               <p className="text-sm">No foods logged today. Add some below!</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
-                  <tr>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-left">Food</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Portion</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Calories</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Protein</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Carbs</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">Fats</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logs.map((log) => (
-                    <tr key={log.id} className="border-b border-border-subtle/50 hover:bg-surface-muted/50">
-                      <td className="px-4 py-3.5 whitespace-nowrap text-left font-medium text-text-primary break-words">{log.foodName}</td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-secondary">
-                        {toSafeNum(log.portion) === 1 ? normalizeServingDisplay(log.serving) : `${log.portion}× ${normalizeServingDisplay(log.serving)}`}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums font-semibold text-accent">{formatNumber(toSafeNum(log.calories))} kcal</td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{toSafeNum(log.protein).toFixed(1)}g</td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{toSafeNum(log.carbs).toFixed(1)}g</td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">{toSafeNum(log.fats).toFixed(1)}g</td>
-                      <td className="px-4 py-3.5 whitespace-nowrap text-center">
-                        <div className="flex items-center justify-center">
+            <div className="space-y-4">
+              {mealGroups.map((section) => {
+                const mealTarget = section.target;
+                const targetCaloriesForMeal = mealTarget?.calories || 0;
+                const overMealTarget = targetCaloriesForMeal > 0 && section.calories > targetCaloriesForMeal;
+                const mealPct = mealProgressPct(section.calories, targetCaloriesForMeal);
+                return (
+                  <section
+                    key={section.id}
+                    className="min-w-0 overflow-hidden rounded-xl border border-border-subtle bg-surface-muted/30"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle bg-surface-muted/50 px-3 py-2.5 sm:items-center sm:px-4">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-text-primary">{section.label}</h3>
+                        <span className="inline-flex rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold tabular-nums text-text-secondary border border-border-subtle">
+                          {section.items.length}
+                        </span>
+                        {!section.uncategorized ? (
                           <button
                             type="button"
-                            aria-label={`Delete ${log.foodName}`}
-                            onClick={() => handleDeleteClick(log)}
-                            className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-red-500 hover:text-red-600"
-                            title="Delete"
+                            onClick={() => handleSelectMealSlot(section.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2 py-1 text-[11px] font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                            aria-label={`Add food to ${section.label}`}
                           >
-                            <HiOutlineTrash size={16} />
+                            <HiOutlinePlus size={12} aria-hidden="true" />
+                            Add
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        ) : null}
+                      </div>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums text-text-secondary sm:justify-end">
+                        <span>
+                          <span className={`font-semibold ${overMealTarget ? 'text-danger' : 'text-text-primary'}`}>
+                            {formatNumber(section.calories)} kcal
+                          </span>
+                          {' · '}P {section.protein.toFixed(1)}g · C {section.carbs.toFixed(1)}g · F {section.fats.toFixed(1)}g
+                          {targetCaloriesForMeal > 0 ? (
+                            <span className={overMealTarget ? 'font-semibold text-danger' : 'text-text-muted'}>
+                              {' '}/ {formatNumber(targetCaloriesForMeal)} kcal
+                            </span>
+                          ) : null}
+                        </span>
+                        {targetCaloriesForMeal > 0 ? (
+                          <div className="h-1.5 w-full min-w-[88px] max-w-[160px] overflow-hidden rounded-full bg-surface sm:w-24">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${overMealTarget ? 'bg-danger' : 'bg-accent'}`}
+                              style={{ width: `${mealPct}%` }}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {section.items.length === 0 ? (
+                      <p className="px-3 py-2.5 text-xs text-text-muted sm:px-4">No items logged yet</p>
+                    ) : (
+                      <ul className="divide-y divide-border-subtle/60">
+                        {section.items.map((log) => (
+                          <li
+                            key={log.id}
+                            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 hover:bg-surface-muted/50 sm:flex-nowrap sm:px-4"
+                          >
+                            <div className="min-w-0 flex-1 basis-full sm:basis-0">
+                              <p className="break-words text-sm font-medium text-text-primary [overflow-wrap:anywhere]">
+                                {log.foodName}
+                              </p>
+                              <p className="text-[11px] tabular-nums text-text-muted">
+                                {toSafeNum(log.portion) === 1
+                                  ? normalizeServingDisplay(log.serving)
+                                  : `${log.portion}× ${normalizeServingDisplay(log.serving)}`}
+                              </p>
+                            </div>
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums sm:justify-end">
+                              <span className="font-semibold text-accent">
+                                {formatNumber(toSafeNum(log.calories))} kcal
+                              </span>
+                              <span className="text-text-secondary">
+                                P {toSafeNum(log.protein).toFixed(1)}g · C {toSafeNum(log.carbs).toFixed(1)}g · F {toSafeNum(log.fats).toFixed(1)}g
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${log.foodName}`}
+                              onClick={() => handleDeleteClick(log)}
+                              className="shrink-0 rounded-lg border border-border-default bg-surface p-2 text-text-secondary transition-colors hover:border-red-500 hover:text-red-600"
+                              title="Delete"
+                            >
+                              <HiOutlineTrash size={15} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           )}
         </div>
       </Motion.div>
 
       <Motion.div {...fadeIn(0.12)}>
-        <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm overflow-visible">
+        <div ref={addFoodRef} className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm overflow-visible">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-semibold text-text-primary">Add Food</h2>
               <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
                 {filteredFoods.length} shown
               </span>
+              {selectedCount > 0 ? (
+                <span className="inline-flex rounded-full border border-accent/30 bg-accent-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-accent">
+                  {selectedCount} selected
+                </span>
+              ) : null}
             </div>
             <button
               type="button"
@@ -932,7 +1209,7 @@ export default function FoodLogPage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
-            {filteredFoods.map((food) => {
+            {paginatedFoods.map((food) => {
               const isSelected = Boolean(selectedItems[food.id]);
               return (
                 <div
@@ -1040,6 +1317,43 @@ export default function FoodLogPage() {
             })}
           </div>
 
+          {filteredFoods.length > ITEMS_PER_PAGE ? (
+            <div className="mt-4 flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-text-muted tabular-nums">
+                Showing {pageStart}–{pageEnd} of {filteredFoods.length}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage((prev) => Math.max(1, Math.min(prev, totalPages) - 1));
+                    scrollToAddFood();
+                  }}
+                  disabled={safePage <= 1}
+                  aria-label="Previous page"
+                  className="inline-flex items-center rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="px-1 text-xs font-medium tabular-nums text-text-secondary">
+                  Page {safePage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage((prev) => Math.min(totalPages, Math.min(prev, totalPages) + 1));
+                    scrollToAddFood();
+                  }}
+                  disabled={safePage >= totalPages}
+                  aria-label="Next page"
+                  className="inline-flex items-center rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {filteredFoods.length === 0 ? (
             <div className="mt-4 flex flex-col items-center gap-2 text-text-muted">
               <p className="text-sm">No foods found</p>
@@ -1126,6 +1440,27 @@ export default function FoodLogPage() {
 
             <form noValidate onSubmit={(e) => { e.preventDefault(); handleBatchSaveFoods(); }} className="flex flex-col min-h-0 flex-1">
               <div className="overflow-y-auto p-5 sm:p-6 space-y-3 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-surface-muted/50 px-3 py-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted">Log all to:</span>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Meal slot for all selected foods">
+                    {MEAL_SLOTS.map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        aria-pressed={activeMealSlot === slot.id}
+                        onClick={() => handleBatchMealChange(slot.id)}
+                        disabled={saving}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                          activeMealSlot === slot.id
+                            ? 'bg-red-600 text-white shadow-sm'
+                            : 'border border-border-subtle bg-surface text-text-secondary hover:border-accent hover:text-accent'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {selectedEntries.map((item) => {
                   const food = item.food;
                   const amountNum = Number(item.amount);
@@ -1134,6 +1469,7 @@ export default function FoodLogPage() {
                     ? computeLogEntry(food, amountNum)
                     : { calories: 0, protein: 0, carbs: 0, fats: 0 };
                   const displayedError = item.error || validateAmountInput(item.amount);
+                  const itemMealType = normalizeMealType(item.mealType) || activeMealSlot;
                   return (
                     <div
                       key={food.id}
@@ -1180,6 +1516,26 @@ export default function FoodLogPage() {
                           className="w-24 px-3 py-1.5 rounded-lg bg-surface border border-border-default text-sm tabular-nums text-text-primary focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15 disabled:opacity-50"
                         />
                         <span className="text-xs font-medium text-text-muted">{getMeasurementLabel(food)}</span>
+                        <label
+                          className="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted sm:ml-2"
+                          htmlFor={`batch-meal-${food.id}`}
+                        >
+                          Meal
+                        </label>
+                        <select
+                          id={`batch-meal-${food.id}`}
+                          value={itemMealType}
+                          onChange={(e) => handleItemMealChange(food.id, e.target.value)}
+                          disabled={saving}
+                          aria-label={`Meal for ${food.name}`}
+                          className="rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15 disabled:opacity-50"
+                        >
+                          {MEAL_SLOTS.map((slot) => (
+                            <option key={slot.id} value={slot.id} className="bg-surface text-text-primary">
+                              {slot.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
                       {displayedError ? (

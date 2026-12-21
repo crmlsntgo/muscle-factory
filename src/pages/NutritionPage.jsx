@@ -16,6 +16,7 @@ import {
   clearNutritionLogs,
   updateNutritionLogReview,
   createNotification,
+  getFoodLogs,
 } from '../services/firestoreService';
 import { validateNutritionLog } from '../utils/validators';
 import { formatNumber } from '../utils/formatters';
@@ -273,6 +274,7 @@ function RecommendedMealSplitCard({
   isDark,
   defaultExpanded,
   storageKey,
+  mealLogs = null,
 }) {
   const [prefs] = useState(() => readMealSplitPrefs(storageKey));
   const [expanded, setExpanded] = useState(() =>
@@ -325,6 +327,10 @@ function RecommendedMealSplitCard({
     split.meals.length >= 5
       ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
       : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+
+  const snackRoleCount = split.meals.filter(
+    (meal) => meal.role === 'snack' || meal.role === 'peri' || meal.role === 'evening'
+  ).length;
 
   return (
     <div className="min-w-0 overflow-hidden bg-surface rounded-2xl border border-border-subtle p-5 sm:p-6 shadow-sm">
@@ -427,6 +433,20 @@ function RecommendedMealSplitCard({
                   const pPct = totalGrams > 0 ? (meal.protein / totalGrams) * 100 : 0;
                   const cPct = totalGrams > 0 ? (meal.carbs / totalGrams) * 100 : 0;
                   const fPct = totalGrams > 0 ? (meal.fats / totalGrams) * 100 : 0;
+                  const isSnackRole = meal.role === 'snack' || meal.role === 'peri' || meal.role === 'evening';
+                  let loggedCalories = null;
+                  if (mealLogs) {
+                    if (isSnackRole) {
+                      loggedCalories = snackRoleCount === 1 ? (mealLogs.snack?.calories || 0) : null;
+                    } else if (['breakfast', 'lunch', 'dinner'].includes(meal.id)) {
+                      loggedCalories = mealLogs[meal.id]?.calories || 0;
+                    }
+                  }
+                  const loggedPct =
+                    loggedCalories != null && meal.calories > 0
+                      ? Math.min(100, (loggedCalories / meal.calories) * 100)
+                      : 0;
+                  const loggedOver = loggedCalories != null && meal.calories > 0 && loggedCalories > meal.calories;
                   return (
                     <div
                       key={meal.id}
@@ -453,6 +473,20 @@ function RecommendedMealSplitCard({
                         <span className="text-text-muted">·</span>
                         <span className="font-semibold text-text-primary">F {formatNumber(meal.fats)}g</span>
                       </div>
+
+                      {loggedCalories != null ? (
+                        <div className="space-y-1">
+                          <p className={`text-[11px] tabular-nums ${loggedOver ? 'font-semibold text-danger' : 'text-text-secondary'}`}>
+                            Logged: {formatNumber(loggedCalories)} kcal
+                          </p>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${loggedOver ? 'bg-danger' : 'bg-accent'}`}
+                              style={{ width: `${loggedPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
 
                       {meal.proteinPerKg != null ? (
                         <span className="inline-flex w-fit items-center rounded-full border border-border-subtle bg-surface px-2 py-0.5 text-[10px] font-semibold tabular-nums text-text-secondary">
@@ -510,6 +544,7 @@ export default function NutritionPage() {
   const { theme } = useTheme();
   const { activeUserId } = useActiveUser();
   const [logs, setLogs] = useState([]);
+  const [foodLogs, setFoodLogs] = useState([]);
   const [goal, setGoal] = useState(null);
   const [profileSnapshot, setProfileSnapshot] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -576,6 +611,7 @@ export default function NutritionPage() {
     if (!currentUserId) {
       if (mountedRef.current) {
         setLogs([]);
+        setFoodLogs([]);
         setGoal(null);
         setProfileSnapshot(null);
         setLoading(false);
@@ -632,16 +668,19 @@ export default function NutritionPage() {
 
         if (!mountedRef.current) return;
         setLogs(enrichedLogs.reverse());
+        setFoodLogs([]);
         setGoal(goalData);
         setProfileSnapshot(profileData);
       } else {
-        const [logData, goalData, profileData] = await Promise.all([
+        const [logData, goalData, profileData, todayFoodLogs] = await Promise.all([
           getNutritionLogs(currentUserId, 30),
           getUserGoal(currentUserId),
           resolveProfileSnapshot(currentUserId),
+          getFoodLogs(currentUserId, localTodayYMD()).catch(() => []),
         ]);
         if (!mountedRef.current) return;
         setLogs(logData.reverse());
+        setFoodLogs(Array.isArray(todayFoodLogs) ? todayFoodLogs : []);
         setGoal(goalData);
         setProfileSnapshot(profileData);
       }
@@ -662,6 +701,7 @@ export default function NutritionPage() {
   useEffect(() => {
     if (!currentUserId) {
       setLogs([]);
+      setFoodLogs([]);
       setGoal(null);
       setProfileSnapshot(null);
       setLoading(false);
@@ -950,6 +990,32 @@ export default function NutritionPage() {
   const currentUserTodaySummary = summarizeEntries(
     showAdminOverview ? todayEntries.filter((entry) => entry.userId === user?.uid) : todayEntries
   );
+  const memberTodaySummary = useMemo(() => {
+    if (showAdminOverview) return currentUserTodaySummary;
+    return foodLogs.reduce(
+      (acc, entry) => ({
+        totalCalories: acc.totalCalories + (Number(entry.calories) || 0),
+        protein: acc.protein + (Number(entry.protein) || 0),
+        carbs: acc.carbs + (Number(entry.carbs) || 0),
+        fats: acc.fats + (Number(entry.fats) || 0),
+        count: acc.count + 1,
+      }),
+      { totalCalories: 0, protein: 0, carbs: 0, fats: 0, count: 0 }
+    );
+  }, [showAdminOverview, currentUserTodaySummary, foodLogs]);
+
+  const memberMealLogs = useMemo(() => {
+    if (showAdminOverview || !foodLogs.length) return null;
+    const mealIds = ['breakfast', 'lunch', 'dinner', 'snack'];
+    const grouped = { breakfast: { calories: 0 }, lunch: { calories: 0 }, dinner: { calories: 0 }, snack: { calories: 0 } };
+    foodLogs.forEach((entry) => {
+      const mealType = String(entry?.mealType || '').trim().toLowerCase();
+      if (mealIds.includes(mealType)) {
+        grouped[mealType].calories += Number(entry.calories) || 0;
+      }
+    });
+    return grouped;
+  }, [showAdminOverview, foodLogs]);
   const selectedClientTodaySummary = summarizeEntries(
     showAdminOverview && selectedClientSummary?.userId
       ? todayEntries.filter((entry) => entry.userId === selectedClientSummary.userId)
@@ -1213,14 +1279,14 @@ export default function NutritionPage() {
           <MacroSummaryCard
             title="Today's Summary"
             subtitle={showAdminOverview ? 'Admin summary' : 'Your daily summary'}
-            summary={currentUserTodaySummary}
+            summary={memberTodaySummary}
             targetCalories={targetCal}
             targetMacros={targetMacros}
-            count={currentUserTodaySummary.count}
+            count={memberTodaySummary.count}
             progressPct={
-              targetCal > 0 ? Math.round((currentUserTodaySummary.totalCalories / targetCal) * 100) : 0
+              targetCal > 0 ? Math.round((memberTodaySummary.totalCalories / targetCal) * 100) : 0
             }
-            overTarget={currentUserTodaySummary.totalCalories > targetCal}
+            overTarget={memberTodaySummary.totalCalories > targetCal}
             isDark={isDark}
           />
 
@@ -1271,6 +1337,7 @@ export default function NutritionPage() {
             storageKey={
               showAdminOverview ? `${MEAL_SPLIT_STORAGE_KEY}_admin` : `${MEAL_SPLIT_STORAGE_KEY}_member`
             }
+            mealLogs={showAdminOverview ? null : memberMealLogs}
           />
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-border-default bg-surface-muted/40 px-4 py-3 text-xs text-text-secondary">

@@ -14,8 +14,8 @@ export const MEMBER_NAV_LINKS = [
   { to: '/dashboard', label: 'Dashboard', icon: FaTachometerAlt },
   { to: '/calculator', label: 'Calculator', icon: FaCalculator },
   { to: '/nutrition', label: 'Nutrition', icon: FaDumbbell },
-  { to: '/progress', label: 'Progress', icon: FaChartLine },
   { to: '/food-log', label: 'Food Log', icon: FaUtensils },
+  { to: '/progress', label: 'Progress', icon: FaChartLine },
 ];
 
 export const ADMIN_NAV_LINKS = [
