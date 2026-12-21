@@ -46,6 +46,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/useTheme';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import DatePicker from '../components/ui/DatePicker';
 import { useLockdown } from '../context/useLockdown';
 import {
   evaluateMembershipEligibility,
@@ -302,7 +303,6 @@ export default function GymLogsPage() {
   const mountedRef = useRef(true);
   const memberSelectRef = useRef(null);
   const walkinInputRef = useRef(null);
-  const dateInputRef = useRef(null);
   const overrideInputRef = useRef(null);
 
   useEffect(() => {
@@ -589,7 +589,7 @@ export default function GymLogsPage() {
       if (nextErrors.member) {
         if (isWalkInDailyPass) walkinInputRef.current?.focus();
         else memberSelectRef.current?.focus();
-      } else if (nextErrors.date) dateInputRef.current?.focus();
+      } else if (nextErrors.date) document.getElementById('checkin-date')?.focus();
       else if (nextErrors.override) overrideInputRef.current?.focus();
       return;
     }
@@ -1646,16 +1646,16 @@ export default function GymLogsPage() {
                 <label htmlFor="checkin-date" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted mb-1">
                   Date <span className="text-danger" aria-hidden="true">*</span>
                 </label>
-                <input
-                  ref={dateInputRef}
+                <DatePicker
                   id="checkin-date"
-                  type="date"
                   value={form.date}
-                  onChange={(e) => handleChange('date', e.target.value)}
-                  className={`${inputClass} ${formErrors.date ? 'border-danger focus:ring-danger' : ''}`}
-                  aria-invalid={!!formErrors.date}
-                  aria-describedby={formErrors.date ? 'checkin-date-error' : undefined}
-                  required
+                  onChange={(date) => handleChange('date', date)}
+                  className="w-full"
+                  triggerClassName={`${inputClass} ${formErrors.date ? 'border-danger focus:ring-danger' : ''}`}
+                  triggerDateFormat="numeric"
+                  ariaLabel="Check-in date"
+                  ariaInvalid={!!formErrors.date}
+                  ariaDescribedBy={formErrors.date ? 'checkin-date-error' : undefined}
                 />
                 {formErrors.date ? (
                   <p id="checkin-date-error" role="alert" className="mt-1 text-xs text-danger">

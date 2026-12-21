@@ -10,9 +10,23 @@ import { resolveUserTargets } from '../utils/resolveUserTargets';
 import { calculateMealSplit } from '../utils/mealSplit';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import HelpTip from '../components/Common/HelpTip';
+import DatePicker from '../components/ui/DatePicker';
 import toast from 'react-hot-toast';
 import { createPortal } from 'react-dom';
-import { HiOutlinePlus, HiOutlineTrash, HiOutlineSearch, HiOutlineX, HiOutlinePencil, HiOutlineCheck } from 'react-icons/hi';
+import {
+  HiOutlinePlus,
+  HiOutlineTrash,
+  HiOutlineSearch,
+  HiOutlineX,
+  HiOutlinePencil,
+  HiOutlineCheck,
+  HiOutlineChevronLeft,
+  HiOutlineChevronRight,
+  HiOutlineDuplicate,
+  HiOutlineStar,
+  HiStar,
+  HiOutlineBookmark,
+} from 'react-icons/hi';
 import { UtensilsCrossed } from 'lucide-react';
 import { motion as Motion, useReducedMotion } from 'motion/react';
 
@@ -34,6 +48,115 @@ const MEAL_IDS = MEAL_SLOTS.map((slot) => slot.id);
 const ITEMS_PER_PAGE = 12;
 
 const NUTRITION_SYNC_SIGNAL_KEY = 'nutrition_sync_signal';
+const MAX_MEAL_TEMPLATES = 30;
+const MAX_TEMPLATE_ITEMS = 20;
+const MEAL_TEMPLATE_NAME_MAX = 60;
+const RECENT_LOOKBACK_DAYS = 7;
+
+const MEAL_LABEL_BY_ID = MEAL_SLOTS.reduce((acc, slot) => {
+  acc[slot.id] = slot.label;
+  return acc;
+}, {});
+
+const getFavoritesKey = (userId) => `mf_favorite_foods_${userId || 'guest'}`;
+const getMealTemplatesKey = (userId) => `mf_meal_templates_${userId || 'guest'}`;
+
+const readFavoriteIds = (userId) => {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const raw = localStorage.getItem(getFavoritesKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(new Set(parsed.filter((id) => typeof id === 'string' && id)));
+  } catch {
+    return [];
+  }
+};
+
+const writeFavoriteIds = (userId, ids) => {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(getFavoritesKey(userId), JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const sanitizeTemplateItem = (item) => {
+  if (!item || typeof item !== 'object') return null;
+  const foodId = typeof item.foodId === 'string' && item.foodId.trim() ? item.foodId : null;
+  const foodName = String(item.foodName || '').trim();
+  if (!foodId || !foodName) return null;
+  const measurementType = ['grams', 'serving', 'piece'].includes(item.measurementType)
+    ? item.measurementType
+    : 'serving';
+  const amountNum = Number(item.amount);
+  const servingSizeNum = Number(item.servingSize);
+  return {
+    foodId,
+    foodName,
+    measurementType,
+    servingSize: Number.isFinite(servingSizeNum) && servingSizeNum > 0 ? servingSizeNum : 1,
+    servingUnit: String(item.servingUnit || 'g').slice(0, 20),
+    serving: String(item.serving || '').slice(0, 80),
+    amount: Number.isFinite(amountNum) && amountNum > 0 ? amountNum : 1,
+    calories: toSafeNum(item.calories),
+    protein: toSafeNum(item.protein),
+    carbs: toSafeNum(item.carbs),
+    fats: toSafeNum(item.fats),
+  };
+};
+
+const readMealTemplates = (userId) => {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const raw = localStorage.getItem(getMealTemplatesKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((tpl) => tpl && typeof tpl === 'object' && typeof tpl.id === 'string')
+      .map((tpl) => {
+        const items = Array.isArray(tpl.items)
+          ? tpl.items.map(sanitizeTemplateItem).filter(Boolean).slice(0, MAX_TEMPLATE_ITEMS)
+          : [];
+        const name = String(tpl.name || '').trim().slice(0, MEAL_TEMPLATE_NAME_MAX);
+        if (!name || items.length === 0) return null;
+        return {
+          id: tpl.id,
+          name,
+          defaultMealType: normalizeMealType(tpl.defaultMealType) || 'snack',
+          items,
+          createdAt: Number.isFinite(Number(tpl.createdAt)) ? Number(tpl.createdAt) : Date.now(),
+        };
+      })
+      .filter(Boolean)
+      .slice(0, MAX_MEAL_TEMPLATES);
+  } catch {
+    return [];
+  }
+};
+
+const writeMealTemplates = (userId, templates) => {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(getMealTemplatesKey(userId), JSON.stringify(templates));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const shiftLocalYMD = (ymd, deltaDays) => {
+  const parts = String(ymd || '').split('-').map((part) => Number(part));
+  if (parts.length !== 3 || parts.some((p) => !Number.isFinite(p))) return localTodayYMD();
+  const date = new Date(parts[0], parts[1] - 1, parts[2] + deltaDays);
+  if (Number.isNaN(date.getTime())) return localTodayYMD();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
 const normalizeMealType = (value) => {
   const raw = String(value || '').trim().toLowerCase();
@@ -160,6 +283,39 @@ const getMeasurementLabel = (food) => {
   return 'serving(s)';
 };
 
+const getTemplateItemMultiplier = (item) => {
+  const amountVal = toSafeNum(item?.amount) > 0 ? toSafeNum(item.amount) : 1;
+  if (item?.measurementType === 'grams') {
+    const baseSize = toSafeNum(item.servingSize) > 0 ? toSafeNum(item.servingSize) : 100;
+    return amountVal / baseSize;
+  }
+  return amountVal;
+};
+
+const getTemplateItemMacros = (item) => {
+  const multiplier = getTemplateItemMultiplier(item);
+  return {
+    calories: toSafeNum(item?.calories) * multiplier,
+    protein: toSafeNum(item?.protein) * multiplier,
+    carbs: toSafeNum(item?.carbs) * multiplier,
+    fats: toSafeNum(item?.fats) * multiplier,
+  };
+};
+
+const getTemplateTotals = (items = []) =>
+  items.reduce(
+    (acc, item) => {
+      const macros = getTemplateItemMacros(item);
+      return {
+        calories: acc.calories + macros.calories,
+        protein: acc.protein + macros.protein,
+        carbs: acc.carbs + macros.carbs,
+        fats: acc.fats + macros.fats,
+      };
+    },
+    { calories: 0, protein: 0, carbs: 0, fats: 0 }
+  );
+
 const normalizeServingDisplay = (serving) => {
   const s = String(serving || '');
   if (s.endsWith('1 servings')) return `${s.slice(0, -10)}1 serving`;
@@ -200,6 +356,24 @@ export default function FoodLogPage() {
   const [selectedItems, setSelectedItems] = useState({});
   const [activeMealSlot, setActiveMealSlot] = useState(getDefaultMealSlot);
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedDate, setSelectedDate] = useState(() => localTodayYMD());
+  const [favoriteIds, setFavoriteIds] = useState([]);
+  const [recentFoodIds, setRecentFoodIds] = useState([]);
+  const [mealTemplates, setMealTemplates] = useState([]);
+  const [copying, setCopying] = useState(false);
+  const [copyModal, setCopyModal] = useState({ open: false, mode: null, logs: [], payload: null });
+  const [clearDayModal, setClearDayModal] = useState({ open: false });
+  const [saveMealModal, setSaveMealModal] = useState({
+    open: false,
+    source: null,
+    items: [],
+    defaultMealType: 'breakfast',
+  });
+  const [saveMealName, setSaveMealName] = useState('');
+  const [saveMealMealType, setSaveMealMealType] = useState('breakfast');
+  const [saveMealError, setSaveMealError] = useState('');
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [deleteTemplateModal, setDeleteTemplateModal] = useState({ open: false, templateId: null, name: '' });
   const [resolvedTargets, setResolvedTargets] = useState(() => resolveUserTargets(null, null));
   const [saving, setSaving] = useState(false);
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, foodName: '' });
@@ -226,10 +400,16 @@ export default function FoodLogPage() {
   const servingUnitRef = useRef(null);
   const caloriesRef = useRef(null);
   const addFoodRef = useRef(null);
+  const favoriteWriteRef = useRef(false);
+  const templateWriteRef = useRef(false);
   const mountedRef = useRef(true);
 
   const currentUserId = activeUserId || user?.uid;
   const isDark = theme === 'dark';
+  const todayYMD = localTodayYMD();
+  const isToday = selectedDate === todayYMD;
+  const yesterdayYMD = shiftLocalYMD(todayYMD, -1);
+  const selectedDateLabel = friendlyLocalDateYMD(selectedDate);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -238,11 +418,34 @@ export default function FoodLogPage() {
     };
   }, []);
 
+  useEffect(() => {
+    favoriteWriteRef.current = false;
+    templateWriteRef.current = false;
+    setFavoriteIds(readFavoriteIds(currentUserId));
+    setMealTemplates(readMealTemplates(currentUserId));
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId || !favoriteWriteRef.current) return;
+    writeFavoriteIds(currentUserId, favoriteIds);
+  }, [currentUserId, favoriteIds]);
+
+  useEffect(() => {
+    if (!currentUserId || !templateWriteRef.current) return;
+    writeMealTemplates(currentUserId, mealTemplates);
+  }, [currentUserId, mealTemplates]);
+
+  useEffect(() => {
+    if (!selectedDate || selectedDate > todayYMD) {
+      setSelectedDate(todayYMD);
+    }
+  }, [selectedDate, todayYMD]);
+
   const fetchLogs = useCallback(async () => {
     if (!mountedRef.current) return;
     try {
       const [logsResult, customFoodsResult, goalResult, clientResult] = await Promise.allSettled([
-        getFoodLogs(currentUserId, localTodayYMD()),
+        getFoodLogs(currentUserId, selectedDate),
         getCustomFoods(user?.uid || currentUserId),
         getUserGoal(currentUserId),
         getUserClient(currentUserId),
@@ -272,6 +475,10 @@ export default function FoodLogPage() {
       setSelectedItems((prev) => {
         const next = {};
         Object.entries(prev).forEach(([id, item]) => {
+          if (item.food?.isTemplateSnapshot) {
+            next[id] = item;
+            return;
+          }
           if (item.food?.isCustom) {
             const updatedFood = customById.get(id);
             if (!updatedFood) return;
@@ -292,43 +499,142 @@ export default function FoodLogPage() {
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, [currentUserId, user?.uid]);
+  }, [currentUserId, user?.uid, selectedDate]);
 
   useEffect(() => {
     if (currentUserId) {
       setLoading(true);
       fetchLogs();
     }
-  }, [currentUserId, fetchLogs]);
+  }, [currentUserId, fetchLogs, selectedDate]);
 
-  const allFoods = [
-    ...FOOD_DATABASE,
-    ...customFoods.map((f) => ({
-      ...f,
-      category: resolveCategoryLabel(f.category),
-      isCustom: true,
-    })),
-  ];
+  const fetchRecentFoods = useCallback(async () => {
+    if (!currentUserId) return;
+    const dates = Array.from({ length: RECENT_LOOKBACK_DAYS }, (_, index) =>
+      shiftLocalYMD(todayYMD, -(index + 1))
+    );
+    try {
+      const results = await Promise.allSettled(
+        dates.map((date) => getFoodLogs(currentUserId, date))
+      );
+      if (!mountedRef.current) return;
+      const seen = new Set();
+      const orderedIds = [];
+      results.forEach((result) => {
+        if (result.status !== 'fulfilled' || !Array.isArray(result.value)) return;
+        result.value.forEach((log) => {
+          const id = log?.foodId;
+          if (typeof id === 'string' && id && !seen.has(id)) {
+            seen.add(id);
+            orderedIds.push(id);
+          }
+        });
+      });
+      setRecentFoodIds(orderedIds);
+    } catch {
+      console.error('Failed to load recent foods');
+    }
+  }, [currentUserId, todayYMD]);
 
-  const filteredFoods = allFoods.filter((food) => {
+  useEffect(() => {
+    if (!currentUserId) {
+      setRecentFoodIds([]);
+      return;
+    }
+    fetchRecentFoods();
+  }, [currentUserId, fetchRecentFoods]);
+
+  const refreshAfterLogChange = useCallback(async () => {
+    broadcastFoodLogSync();
+    await fetchLogs();
+    fetchRecentFoods();
+  }, [fetchLogs, fetchRecentFoods]);
+
+  const allFoods = useMemo(
+    () => [
+      ...FOOD_DATABASE,
+      ...customFoods.map((f) => ({
+        ...f,
+        category: resolveCategoryLabel(f.category),
+        isCustom: true,
+      })),
+    ],
+    [customFoods]
+  );
+
+  const allFoodsById = useMemo(() => new Map(allFoods.map((food) => [food.id, food])), [allFoods]);
+
+  const favoriteIdSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const matchesSearchAndCategory = (food) => {
     const matchesSearch = food.name.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = selectedCategory === 'All' || food.category === selectedCategory;
-    const matchesSource = sourceFilter === 'all' ? true : food.isCustom === true;
-    return matchesSearch && matchesCategory && matchesSource;
-  });
+    return matchesSearch && matchesCategory;
+  };
 
-  const totalPages = Math.max(1, Math.ceil(filteredFoods.length / ITEMS_PER_PAGE));
+  const foodsForSource = (() => {
+    if (sourceFilter === 'recent') {
+      return recentFoodIds
+        .map((id) => allFoodsById.get(id))
+        .filter((food) => Boolean(food))
+        .filter(matchesSearchAndCategory);
+    }
+    if (sourceFilter === 'favorites') {
+      const favoriteFoods = favoriteIds
+        .map((id) => allFoodsById.get(id))
+        .filter((food) => Boolean(food));
+      const known = new Set(favoriteFoods.map((food) => food.id));
+      const others = allFoods.filter((food) => favoriteIdSet.has(food.id) && !known.has(food.id));
+      return [...favoriteFoods, ...others].filter(matchesSearchAndCategory);
+    }
+    if (sourceFilter === 'custom') {
+      return allFoods.filter((food) => food.isCustom === true && matchesSearchAndCategory(food));
+    }
+    return allFoods.filter(matchesSearchAndCategory);
+  })();
+
+  const searchedTemplates = useMemo(() => {
+    const needle = searchTerm.trim().toLowerCase();
+    if (!needle) return mealTemplates;
+    return mealTemplates.filter(
+      (tpl) =>
+        tpl.name.toLowerCase().includes(needle) ||
+        tpl.items.some((item) => item.foodName.toLowerCase().includes(needle))
+    );
+  }, [mealTemplates, searchTerm]);
+
+  const isMealsView = sourceFilter === 'meals';
+  const paginatedCount = isMealsView ? searchedTemplates.length : foodsForSource.length;
+  const totalPages = Math.max(1, Math.ceil(paginatedCount / ITEMS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
-  const paginatedFoods = filteredFoods.slice(
-    (safePage - 1) * ITEMS_PER_PAGE,
-    safePage * ITEMS_PER_PAGE
-  );
-  const pageStart = filteredFoods.length === 0 ? 0 : (safePage - 1) * ITEMS_PER_PAGE + 1;
-  const pageEnd = Math.min(safePage * ITEMS_PER_PAGE, filteredFoods.length);
+  const paginatedFoods = isMealsView
+    ? []
+    : foodsForSource.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
+  const paginatedTemplates = isMealsView
+    ? searchedTemplates.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE)
+    : [];
+  const pageStart = paginatedCount === 0 ? 0 : (safePage - 1) * ITEMS_PER_PAGE + 1;
+  const pageEnd = Math.min(safePage * ITEMS_PER_PAGE, paginatedCount);
 
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, selectedCategory, sourceFilter]);
+
+  const handleToggleFavorite = (foodId) => {
+    favoriteWriteRef.current = true;
+    setFavoriteIds((prev) =>
+      prev.includes(foodId) ? prev.filter((id) => id !== foodId) : [...prev, foodId]
+    );
+  };
+
+  const emptySourceMessage =
+    sourceFilter === 'recent'
+      ? 'Log a few foods to see them here'
+      : sourceFilter === 'favorites'
+        ? 'Star any food card to pin it here'
+        : sourceFilter === 'meals'
+          ? 'Save a meal from Today\u2019s Foods or Review & Log to reuse it in one tap'
+          : null;
 
   const scrollToAddFood = () => {
     addFoodRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -622,7 +928,7 @@ export default function FoodLogPage() {
         entries.map((item) =>
           saveFoodLog({
             userId: currentUserId,
-            date: localTodayYMD(),
+            date: selectedDate,
             ...computeLogEntry(item.food, Number(item.amount)),
             mealType: normalizeMealType(item.mealType || activeMealSlot),
           })
@@ -648,20 +954,405 @@ export default function FoodLogPage() {
 
       if (failedIds.length === 0) {
         setShowBatchModal(false);
-        toast.success(`${succeededIds.length} ${succeededIds.length === 1 ? 'food' : 'foods'} logged!`);
+        toast.success(
+          `${succeededIds.length} ${succeededIds.length === 1 ? 'food' : 'foods'} logged${isToday ? '!' : ` to ${selectedDateLabel}`}`
+        );
       } else {
         toast.error(
           `Logged ${succeededIds.length} of ${entries.length}. Fix or retry the remaining items.`
         );
       }
-      broadcastFoodLogSync();
-      await fetchLogs();
+      await refreshAfterLogChange();
     } catch {
       toast.error('Failed to log foods');
       console.error('Failed to log foods');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveMealFromSection = (section) => {
+    if (!section?.items?.length) return;
+    const items = section.items.slice(0, MAX_TEMPLATE_ITEMS).map((log) => {
+      const matchedFood = allFoodsById.get(log.foodId);
+      const logCalories = toSafeNum(log.calories);
+      const logProtein = toSafeNum(log.protein);
+      const logCarbs = toSafeNum(log.carbs);
+      const logFats = toSafeNum(log.fats);
+      const matchedCalories = matchedFood ? toSafeNum(matchedFood.calories) : 0;
+      const matchedProtein = matchedFood ? toSafeNum(matchedFood.protein) : 0;
+      const matchedCarbs = matchedFood ? toSafeNum(matchedFood.carbs) : 0;
+      const matchedFats = matchedFood ? toSafeNum(matchedFood.fats) : 0;
+      const portionVal = toSafeNum(log.portion);
+      const matchesFoodPerPortion =
+        matchedFood &&
+        portionVal > 0 &&
+        matchedFood.measurementType !== 'grams' &&
+        Math.abs(matchedCalories * portionVal - logCalories) < 0.5 &&
+        Math.abs(matchedProtein * portionVal - logProtein) < 0.5 &&
+        Math.abs(matchedCarbs * portionVal - logCarbs) < 0.5 &&
+        Math.abs(matchedFats * portionVal - logFats) < 0.5;
+
+      if (matchesFoodPerPortion) {
+        return {
+          foodId: matchedFood.id,
+          foodName: log.foodName || matchedFood.name,
+          measurementType: matchedFood.measurementType,
+          servingSize: toSafeNum(matchedFood.servingSize) > 0 ? toSafeNum(matchedFood.servingSize) : 1,
+          servingUnit: matchedFood.servingUnit || 'g',
+          serving: log.serving || matchedFood.serving || '',
+          amount: portionVal,
+          calories: logCalories / portionVal,
+          protein: logProtein / portionVal,
+          carbs: logCarbs / portionVal,
+          fats: logFats / portionVal,
+        };
+      }
+
+      if (matchedFood && matchedFood.measurementType === 'grams') {
+        const baseSize = toSafeNum(matchedFood.servingSize) > 0 ? toSafeNum(matchedFood.servingSize) : 100;
+        const parsedGrams = parseFloat(String(log.serving || ''));
+        if (Number.isFinite(parsedGrams) && parsedGrams > 0) {
+          const multiplier = parsedGrams / baseSize;
+          if (
+            multiplier > 0 &&
+            Math.abs(matchedCalories * multiplier - logCalories) < 0.5 &&
+            Math.abs(matchedProtein * multiplier - logProtein) < 0.5 &&
+            Math.abs(matchedCarbs * multiplier - logCarbs) < 0.5 &&
+            Math.abs(matchedFats * multiplier - logFats) < 0.5
+          ) {
+            return {
+              foodId: matchedFood.id,
+              foodName: log.foodName || matchedFood.name,
+              measurementType: 'grams',
+              servingSize: baseSize,
+              servingUnit: matchedFood.servingUnit || 'g',
+              serving: log.serving || matchedFood.serving || '',
+              amount: parsedGrams,
+              calories: logCalories / multiplier,
+              protein: logProtein / multiplier,
+              carbs: logCarbs / multiplier,
+              fats: logFats / multiplier,
+            };
+          }
+        }
+      }
+
+      return {
+        foodId: log.foodId || `log_${log.id}`,
+        foodName: log.foodName,
+        measurementType: 'serving',
+        servingSize: 1,
+        servingUnit: 'serving',
+        serving: log.serving || '1 serving',
+        amount: 1,
+        calories: logCalories,
+        protein: logProtein,
+        carbs: logCarbs,
+        fats: logFats,
+      };
+    });
+    const defaultMealType = section.id === 'other' ? 'snack' : section.id;
+    setEditingTemplate(null);
+    setSaveMealModal({ open: true, source: 'section', items, defaultMealType });
+    setSaveMealName(`${MEAL_LABEL_BY_ID[defaultMealType] || 'Meal'} Meal`);
+    setSaveMealMealType(defaultMealType);
+    setSaveMealError('');
+  };
+
+  const handleSaveMealFromBatch = () => {
+    if (!selectedEntries.length) return;
+    const items = selectedEntries.slice(0, MAX_TEMPLATE_ITEMS).map((item) => {
+      const food = item.food;
+      return {
+        foodId: food.id,
+        foodName: food.name,
+        measurementType: food.measurementType || 'serving',
+        servingSize: toSafeNum(food.servingSize) > 0 ? toSafeNum(food.servingSize) : 1,
+        servingUnit: food.servingUnit || 'g',
+        serving: food.serving || getMeasurementLabel(food),
+        amount: Number(item.amount) > 0 ? Number(item.amount) : 1,
+        calories: toSafeNum(food.calories),
+        protein: toSafeNum(food.protein),
+        carbs: toSafeNum(food.carbs),
+        fats: toSafeNum(food.fats),
+      };
+    });
+    const defaultMealType = normalizeMealType(activeMealSlot) || 'snack';
+    setEditingTemplate(null);
+    setSaveMealModal({ open: true, source: 'batch', items, defaultMealType });
+    setSaveMealName(`${MEAL_LABEL_BY_ID[defaultMealType] || 'Meal'} Meal`);
+    setSaveMealMealType(defaultMealType);
+    setSaveMealError('');
+  };
+
+  const handleSaveMealSubmit = (e) => {
+    e.preventDefault();
+    const cleaned = saveMealName.replace(/\s+/g, ' ').trim();
+    if (!cleaned || cleaned.length > MEAL_TEMPLATE_NAME_MAX) {
+      setSaveMealError(`Meal name must be 1-${MEAL_TEMPLATE_NAME_MAX} characters`);
+      return;
+    }
+    if (!/[\p{L}\p{N}]/u.test(cleaned)) {
+      setSaveMealError('Meal name must contain at least one letter or digit');
+      return;
+    }
+    const items = saveMealModal.items.slice(0, MAX_TEMPLATE_ITEMS);
+    if (!items.length) {
+      setSaveMealError('Add at least one food to save a meal');
+      return;
+    }
+    const defaultMealType = normalizeMealType(saveMealMealType) || 'snack';
+    templateWriteRef.current = true;
+    if (editingTemplate) {
+      setMealTemplates((prev) =>
+        prev.map((tpl) =>
+          tpl.id === editingTemplate.id
+            ? { ...tpl, name: cleaned, defaultMealType }
+            : tpl
+        )
+      );
+      toast.success('Meal template updated');
+    } else {
+      const nextTemplate = {
+        id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        name: cleaned,
+        defaultMealType,
+        items,
+        createdAt: Date.now(),
+      };
+      setMealTemplates((prev) => [nextTemplate, ...prev].slice(0, MAX_MEAL_TEMPLATES));
+      toast.success('Meal saved to Meals');
+    }
+    setSaveMealModal({ open: false, source: null, items: [], defaultMealType: 'breakfast' });
+    setEditingTemplate(null);
+    setSaveMealError('');
+  };
+
+  const handleCloseSaveMealModal = () => {
+    setSaveMealModal({ open: false, source: null, items: [], defaultMealType: 'breakfast' });
+    setEditingTemplate(null);
+    setSaveMealError('');
+  };
+
+  const handleEditTemplate = (template) => {
+    setEditingTemplate(template);
+    setSaveMealModal({
+      open: true,
+      source: 'template',
+      items: template.items,
+      defaultMealType: template.defaultMealType,
+    });
+    setSaveMealName(template.name);
+    setSaveMealMealType(template.defaultMealType || 'snack');
+    setSaveMealError('');
+  };
+
+  const handleLogTemplate = (template) => {
+    const defaultMealType = normalizeMealType(template.defaultMealType) || getDefaultMealSlot();
+    setActiveMealSlot(defaultMealType);
+    setSelectedItems(() => {
+      const next = {};
+      template.items.slice(0, MAX_TEMPLATE_ITEMS).forEach((entry) => {
+        const existingFood = allFoodsById.get(entry.foodId);
+        const expected = getTemplateItemMacros(entry);
+        const existingMatches =
+          existingFood &&
+          (() => {
+            const computed = computeLogEntry(existingFood, entry.amount);
+            return (
+              Math.abs(computed.calories - expected.calories) < 0.5 &&
+              Math.abs(computed.protein - expected.protein) < 0.5 &&
+              Math.abs(computed.carbs - expected.carbs) < 0.5 &&
+              Math.abs(computed.fats - expected.fats) < 0.5
+            );
+          })();
+        const baseFood = existingMatches
+          ? { ...existingFood }
+          : {
+              id: entry.foodId,
+              name: entry.foodName,
+              measurementType: entry.measurementType || 'serving',
+              servingSize: toSafeNum(entry.servingSize) > 0 ? toSafeNum(entry.servingSize) : 1,
+              servingUnit: entry.servingUnit || 'g',
+              serving: entry.serving || '1 serving',
+              calories: toSafeNum(entry.calories),
+              protein: toSafeNum(entry.protein),
+              carbs: toSafeNum(entry.carbs),
+              fats: toSafeNum(entry.fats),
+              category: 'Other',
+              isCustom: false,
+              isTemplateSnapshot: true,
+            };
+        next[entry.foodId] = {
+          food: baseFood,
+          amount: String(toSafeNum(entry.amount) > 0 ? toSafeNum(entry.amount) : 1),
+          mealType: defaultMealType,
+          error: '',
+        };
+      });
+      return next;
+    });
+    setShowBatchModal(true);
+  };
+
+  const handleDeleteTemplateClick = (template) => {
+    setDeleteTemplateModal({ open: true, templateId: template.id, name: template.name });
+  };
+
+  const handleDeleteTemplateConfirm = () => {
+    if (!deleteTemplateModal.templateId) return;
+    templateWriteRef.current = true;
+    setMealTemplates((prev) => prev.filter((tpl) => tpl.id !== deleteTemplateModal.templateId));
+    setDeleteTemplateModal({ open: false, templateId: null, name: '' });
+    toast.success('Meal template deleted');
+  };
+
+  const handleDeleteTemplateCancel = () => {
+    setDeleteTemplateModal({ open: false, templateId: null, name: '' });
+  };
+
+  const buildCopyPayload = (log, targetDate, fallbackMealType = null) => ({
+    userId: currentUserId,
+    date: targetDate,
+    foodId: log.foodId,
+    foodName: log.foodName,
+    portion: log.portion,
+    serving: log.serving,
+    calories: log.calories,
+    protein: log.protein,
+    carbs: log.carbs,
+    fats: log.fats,
+    mealType: normalizeMealType(log.mealType) || fallbackMealType,
+  });
+
+  const executeCopyLogs = async (entries, targetDate, labelSuffix = '', lookupLockHeld = false) => {
+    if ((!lookupLockHeld && copying) || !entries.length) return;
+    setCopying(true);
+    try {
+      const results = await Promise.allSettled(
+        entries.map((log) => saveFoodLog(buildCopyPayload(log, targetDate)))
+      );
+      const succeeded = results.filter((result) => result.status === 'fulfilled').length;
+      const failed = results.length - succeeded;
+      if (failed === 0) {
+        toast.success(
+          `Copied ${succeeded} ${succeeded === 1 ? 'item' : 'items'} to ${labelSuffix || 'Today'}`
+        );
+      } else if (succeeded > 0) {
+        toast.error(`Copied ${succeeded} of ${results.length} items. ${failed} failed.`);
+      } else {
+        toast.error('Failed to copy items');
+      }
+      await refreshAfterLogChange();
+    } catch {
+      toast.error('Failed to copy items');
+      console.error('Failed to copy food logs');
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyYesterdayClick = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const yesterdayLogs = await getFoodLogs(currentUserId, yesterdayYMD);
+      if (!Array.isArray(yesterdayLogs) || yesterdayLogs.length === 0) {
+        toast('No foods logged yesterday.');
+        return;
+      }
+      setCopyModal({ open: true, mode: 'yesterday', logs: yesterdayLogs, payload: null });
+    } catch {
+      toast.error('Failed to load yesterday\u2019s foods');
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyDayToTodayClick = () => {
+    if (!logs.length || copying) return;
+    setCopyModal({ open: true, mode: 'day', logs, payload: null });
+  };
+
+  const handleCopyMealToTodayClick = async (section) => {
+    if (!section?.items?.length || copying) return;
+    const payload = section.items;
+    try {
+      setCopying(true);
+      const todayLogs = await getFoodLogs(currentUserId, todayYMD);
+      const targetMealType = section.id === 'other' ? null : normalizeMealType(section.id);
+      const hasExisting = Array.isArray(todayLogs) && todayLogs.some((log) => {
+        const logMeal = normalizeMealType(log.mealType);
+        if (targetMealType === null) return logMeal === null;
+        return logMeal === targetMealType;
+      });
+      if (hasExisting) {
+        setCopyModal({
+          open: true,
+          mode: 'meal',
+          logs: payload,
+          payload: { sectionId: section.id, label: section.label },
+        });
+        return;
+      }
+      // The lookup already holds the guard; pass that state through so the
+      // immediate copy is not mistaken for a second submission.
+      await executeCopyLogs(payload, todayYMD, `Today's ${section.label}`, true);
+    } catch {
+      toast.error('Failed to check today\u2019s logs');
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyConfirm = async () => {
+    const { mode, logs: sourceLogs, payload } = copyModal;
+    setCopyModal({ open: false, mode: null, logs: [], payload: null });
+    if (mode === 'yesterday') {
+      await executeCopyLogs(sourceLogs, todayYMD, 'Today');
+    } else if (mode === 'day') {
+      await executeCopyLogs(sourceLogs, todayYMD, 'Today');
+    } else if (mode === 'meal' && payload) {
+      await executeCopyLogs(sourceLogs, todayYMD, `Today's ${payload.label}`);
+    }
+  };
+
+  const handleCopyCancel = () => {
+    if (copying) return;
+    setCopyModal({ open: false, mode: null, logs: [], payload: null });
+  };
+
+  const handleClearDayClick = () => {
+    if (!logs.length || deleting || copying) return;
+    setClearDayModal({ open: true });
+  };
+
+  const handleClearDayConfirm = async () => {
+    if (deleting || !logs.length) return;
+    setDeleting(true);
+    try {
+      const results = await Promise.allSettled(logs.map((log) => deleteFoodLog(log.id)));
+      const failed = results.filter((result) => result.status === 'rejected').length;
+      const succeeded = results.length - failed;
+      if (failed === 0) {
+        toast.success(`Cleared ${succeeded} ${succeeded === 1 ? 'item' : 'items'} from ${selectedDateLabel}`);
+      } else {
+        toast.error(`Deleted ${succeeded} of ${results.length}. ${failed} failed.`);
+      }
+      setClearDayModal({ open: false });
+      await refreshAfterLogChange();
+    } catch {
+      toast.error('Failed to clear day');
+      console.error('Failed to clear food logs');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleClearDayCancel = () => {
+    if (deleting) return;
+    setClearDayModal({ open: false });
   };
 
   const handleDeleteClick = (log) => {
@@ -675,8 +1366,7 @@ export default function FoodLogPage() {
       await deleteFoodLog(deleteModal.logId);
       toast.success('Food log deleted!');
       setDeleteModal({ open: false, logId: null, foodName: '' });
-      broadcastFoodLogSync();
-      await fetchLogs();
+      await refreshAfterLogChange();
     } catch {
       toast.error('Failed to delete');
       console.error('Failed to delete food log');
@@ -823,7 +1513,7 @@ export default function FoodLogPage() {
         };
 
   useEffect(() => {
-    const open = showBatchModal || showCreateModal;
+    const open = showBatchModal || showCreateModal || saveMealModal.open || copyModal.open || clearDayModal.open || deleteTemplateModal.open;
     if (open) {
       document.body.style.overflow = 'hidden';
     } else {
@@ -831,6 +1521,10 @@ export default function FoodLogPage() {
     }
     const handleEscape = (event) => {
       if (event.key !== 'Escape' || saving) return;
+      if (saveMealModal.open) {
+        handleCloseSaveMealModal();
+        return;
+      }
       if (showBatchModal) {
         setShowBatchModal(false);
       }
@@ -844,7 +1538,15 @@ export default function FoodLogPage() {
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [showBatchModal, showCreateModal, saving]);
+  }, [
+    showBatchModal,
+    showCreateModal,
+    saveMealModal.open,
+    copyModal.open,
+    clearDayModal.open,
+    deleteTemplateModal.open,
+    saving,
+  ]);
 
   if (loading) {
     return (
@@ -866,10 +1568,56 @@ export default function FoodLogPage() {
             <h1 className="mt-1 text-2xl font-bold text-text-primary">Food Logger</h1>
             <p className="text-text-secondary text-sm mt-1">Track your daily food intake and macros</p>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex rounded-full border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium tabular-nums text-text-secondary">
-              {friendlyLocalDateYMD(localTodayYMD())}
-            </span>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="inline-flex items-stretch rounded-xl border border-border-subtle bg-surface shadow-sm">
+              <button
+                type="button"
+                onClick={() => setSelectedDate((prev) => shiftLocalYMD(prev, -1))}
+                aria-label="Previous day"
+                title="Previous day"
+                className="inline-flex items-center justify-center rounded-l-xl px-2 py-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <HiOutlineChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <DatePicker
+                value={selectedDate}
+                maxDate={todayYMD}
+                ariaLabel="Select food log date"
+                onChange={(next) => setSelectedDate(next > todayYMD ? todayYMD : next)}
+                className="min-w-[10.5rem]"
+                triggerClassName="w-full border-x border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium tabular-nums text-text-primary transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                triggerContentClassName="justify-center"
+                triggerDateFormat="numeric"
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedDate((prev) => {
+                  const next = shiftLocalYMD(prev, 1);
+                  return next > todayYMD ? todayYMD : next;
+                })}
+                disabled={isToday}
+                aria-label="Next day"
+                title="Next day"
+                className="inline-flex items-center justify-center rounded-r-xl px-2 py-1.5 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <HiOutlineChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+            {!isToday ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayYMD)}
+                  className="inline-flex items-center rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                >
+                  Back to Today
+                </button>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-subtle px-2.5 py-0.5 text-[11px] font-semibold text-warning">
+                  <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
+                  Backfill: {selectedDateLabel}
+                </span>
+              </>
+            ) : null}
             {logs.length > 0 ? (
               <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
                 {logs.length} {logs.length === 1 ? 'item' : 'items'}
@@ -882,7 +1630,9 @@ export default function FoodLogPage() {
       <Motion.div {...fadeIn(0.04)}>
         <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">Today's Totals <HelpTip term="dailyTarget" /></h2>
+            <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">
+              {isToday ? "Today's Totals" : `${selectedDateLabel} Totals`} <HelpTip term="dailyTarget" />
+            </h2>
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
                 {logs.length} {logs.length === 1 ? 'item' : 'items'} logged
@@ -1004,15 +1754,67 @@ export default function FoodLogPage() {
       <Motion.div {...fadeIn(0.08)}>
         <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 className="text-lg font-semibold text-text-primary">Today's Foods</h2>
-            <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
-              {logs.length}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold text-text-primary">
+                {isToday ? "Today's Foods" : 'Foods Logged'}
+              </h2>
+              <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
+                {logs.length}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isToday ? (
+                <button
+                  type="button"
+                  onClick={handleCopyYesterdayClick}
+                  disabled={copying || deleting}
+                  aria-label="Copy yesterday's foods to today"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <HiOutlineDuplicate size={14} aria-hidden="true" />
+                  Copy Yesterday
+                </button>
+              ) : logs.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCopyDayToTodayClick}
+                    disabled={copying || deleting}
+                    aria-label={`Copy all ${logs.length} logs from ${selectedDateLabel} to today`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <HiOutlineDuplicate size={14} aria-hidden="true" />
+                    Copy Day to Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearDayClick}
+                    disabled={copying || deleting}
+                    aria-label={`Clear all logs for ${selectedDateLabel}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-surface px-2.5 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger-subtle disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <HiOutlineTrash size={14} aria-hidden="true" />
+                    Clear Day
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
           {logs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 gap-2 text-text-muted">
               <HiOutlineX className="h-6 w-6" aria-hidden="true" />
-              <p className="text-sm">No foods logged today. Add some below!</p>
+              <p className="text-sm">
+                {isToday ? 'No foods logged today. Add some below!' : 'No foods logged on this day'}
+              </p>
+              {!isToday ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayYMD)}
+                  className="inline-flex items-center rounded-lg border border-border-default bg-surface px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                >
+                  Back to Today
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-4">
@@ -1042,6 +1844,33 @@ export default function FoodLogPage() {
                             <HiOutlinePlus size={12} aria-hidden="true" />
                             Add
                           </button>
+                        ) : null}
+                        {section.items.length > 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveMealFromSection(section)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2 py-1 text-[11px] font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                              aria-label={`Save ${section.label} as a meal template`}
+                            >
+                              <HiOutlineBookmark size={12} aria-hidden="true" />
+                              <span className="hidden sm:inline">Save as Meal</span>
+                              <span className="sm:hidden">Save</span>
+                            </button>
+                            {!isToday ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyMealToTodayClick(section)}
+                                disabled={copying || deleting}
+                                className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2 py-1 text-[11px] font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
+                                aria-label={`Copy ${section.label} to today`}
+                              >
+                                <HiOutlineDuplicate size={12} aria-hidden="true" />
+                                <span className="hidden sm:inline">Copy to Today</span>
+                                <span className="sm:hidden">Copy</span>
+                              </button>
+                            ) : null}
+                          </>
                         ) : null}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums text-text-secondary sm:justify-end">
@@ -1119,9 +1948,9 @@ export default function FoodLogPage() {
         <div ref={addFoodRef} className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm overflow-visible">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-text-primary">Add Food</h2>
+              <h2 className="text-lg font-semibold text-text-primary">{isMealsView ? 'Saved Meals' : 'Add Food'}</h2>
               <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium tabular-nums text-text-secondary border border-border-subtle">
-                {filteredFoods.length} shown
+                {paginatedCount} shown
               </span>
               {selectedCount > 0 ? (
                 <span className="inline-flex rounded-full border border-accent/30 bg-accent-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-accent">
@@ -1165,52 +1994,126 @@ export default function FoodLogPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Source</span>
-              <div className="inline-flex rounded-lg bg-surface-muted p-1 border border-border-subtle">
-                <button
-                  type="button"
-                  aria-pressed={sourceFilter === 'all'}
-                  onClick={() => setSourceFilter('all')}
-                  className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    sourceFilter === 'all' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  All Foods
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={sourceFilter === 'custom'}
-                  onClick={() => setSourceFilter('custom')}
-                  className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    sourceFilter === 'custom' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  Custom ({customFoods.length})
-                </button>
+              <div className="flex max-w-full flex-wrap gap-1 rounded-lg border border-border-subtle bg-surface-muted p-1">
+                {[
+                  { id: 'all', label: 'All Foods' },
+                  { id: 'recent', label: 'Recent' },
+                  { id: 'favorites', label: `Favorites (${favoriteIds.length})` },
+                  { id: 'custom', label: `Custom (${customFoods.length})` },
+                  { id: 'meals', label: `Meals (${mealTemplates.length})` },
+                ].map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={sourceFilter === option.id}
+                    onClick={() => setSourceFilter(option.id)}
+                    className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3 ${
+                      sourceFilter === option.id
+                        ? 'bg-red-600 text-white shadow-sm'
+                        : 'text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-2">
-              {FILTER_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  aria-pressed={selectedCategory === cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`shrink-0 whitespace-nowrap leading-normal rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-red-600 text-white shadow-sm'
-                      : 'bg-surface-muted text-text-secondary border border-border-subtle hover:text-text-primary'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+            {!isMealsView ? (
+              <div className="flex gap-2 overflow-x-auto pb-2">
+                {FILTER_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={selectedCategory === cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`shrink-0 whitespace-nowrap leading-normal rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                      selectedCategory === cat
+                        ? 'bg-red-600 text-white shadow-sm'
+                        : 'bg-surface-muted text-text-secondary border border-border-subtle hover:text-text-primary'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
+          {isMealsView ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {paginatedTemplates.map((template) => {
+                const templateTotals = getTemplateTotals(template.items);
+                const summary = template.items.map((item) => item.foodName).join(', ');
+                return (
+                  <div
+                    key={template.id}
+                    className="min-w-0 rounded-xl border border-border-subtle bg-surface-muted/70 p-4 transition-colors hover:border-border-default"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="break-words font-semibold text-text-primary [overflow-wrap:anywhere]">
+                          {template.name}
+                        </h3>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="inline-flex rounded-full border border-accent/30 bg-accent-subtle px-2 py-0.5 text-[11px] font-semibold text-accent">
+                            {MEAL_LABEL_BY_ID[template.defaultMealType] || 'Snacks'}
+                          </span>
+                          <span className="text-xs tabular-nums text-text-muted">
+                            {template.items.length} {template.items.length === 1 ? 'item' : 'items'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${template.name}`}
+                          onClick={() => handleEditTemplate(template)}
+                          className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                          title="Edit meal template"
+                        >
+                          <HiOutlinePencil size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${template.name}`}
+                          onClick={() => handleDeleteTemplateClick(template)}
+                          className="rounded-lg border border-border-default bg-surface p-1.5 text-text-secondary transition-colors hover:border-red-500 hover:text-red-600"
+                          title="Delete meal template"
+                        >
+                          <HiOutlineTrash size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-2 line-clamp-1 break-words text-xs text-text-muted [overflow-wrap:anywhere]">
+                      {summary}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                      <span className="font-semibold text-text-primary">{formatNumber(templateTotals.calories)} kcal</span>
+                      <span className="text-text-secondary">P {templateTotals.protein.toFixed(1)}g</span>
+                      <span className="text-text-secondary">C {templateTotals.carbs.toFixed(1)}g</span>
+                      <span className="text-text-secondary">F {templateTotals.fats.toFixed(1)}g</span>
+                    </div>
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLogTemplate(template)}
+                        aria-label={`Log meal ${template.name}`}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-500"
+                      >
+                        <UtensilsCrossed size={13} aria-hidden="true" />
+                        Log Meal
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {paginatedFoods.map((food) => {
               const isSelected = Boolean(selectedItems[food.id]);
+              const isFavorite = favoriteIdSet.has(food.id);
               return (
                 <div
                   key={food.id}
@@ -1262,6 +2165,24 @@ export default function FoodLogPage() {
                     </div>
                   </div>
                   <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto sm:flex-nowrap sm:flex-shrink-0">
+                    <button
+                      type="button"
+                      aria-pressed={isFavorite}
+                      aria-label={`${isFavorite ? 'Remove' : 'Add'} ${food.name} ${isFavorite ? 'from' : 'to'} favorites`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(food.id);
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      className={`p-2 rounded-lg border transition-colors ${
+                        isFavorite
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'
+                          : 'border-border-default bg-surface text-text-muted hover:border-amber-500/40 hover:text-amber-500'
+                      }`}
+                      title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                    >
+                      {isFavorite ? <HiStar size={18} aria-hidden="true" /> : <HiOutlineStar size={18} aria-hidden="true" />}
+                    </button>
                     <button
                       type="button"
                       aria-pressed={isSelected}
@@ -1316,11 +2237,12 @@ export default function FoodLogPage() {
               );
             })}
           </div>
+          )}
 
-          {filteredFoods.length > ITEMS_PER_PAGE ? (
+          {paginatedCount > ITEMS_PER_PAGE ? (
             <div className="mt-4 flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-text-muted tabular-nums">
-                Showing {pageStart}–{pageEnd} of {filteredFoods.length}
+                Showing {pageStart}–{pageEnd} of {paginatedCount}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1354,9 +2276,11 @@ export default function FoodLogPage() {
             </div>
           ) : null}
 
-          {filteredFoods.length === 0 ? (
+          {paginatedCount === 0 ? (
             <div className="mt-4 flex flex-col items-center gap-2 text-text-muted">
-              <p className="text-sm">No foods found</p>
+              <p className="text-sm text-center">
+                {emptySourceMessage && !searchTerm ? emptySourceMessage : 'No foods found'}
+              </p>
               {(searchTerm || selectedCategory !== 'All' || sourceFilter !== 'all') ? (
                 <button
                   type="button"
@@ -1379,9 +2303,17 @@ export default function FoodLogPage() {
         <div className="sticky bottom-4 z-[120]">
           <div className="flex w-full flex-col gap-2 rounded-2xl border border-border-subtle bg-surface/95 px-4 py-3 shadow-2xl backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-text-primary tabular-nums">
-                {selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-text-primary tabular-nums">
+                  {selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected
+                </p>
+                {!isToday ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-subtle px-2 py-0.5 text-[11px] font-semibold tabular-nums text-warning">
+                    <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
+                    Logging to {selectedDateLabel}
+                  </span>
+                ) : null}
+              </div>
               <p className="text-xs text-text-secondary tabular-nums">
                 {formatNumber(batchPreview.calories)} kcal · P {batchPreview.protein.toFixed(1)}g / C {batchPreview.carbs.toFixed(1)}g / F {batchPreview.fats.toFixed(1)}g
               </p>
@@ -1425,7 +2357,15 @@ export default function FoodLogPage() {
             <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-muted/50 px-5 py-4 sm:px-6">
               <div className="min-w-0">
                 <h2 id="batch-food-title" className="text-lg font-bold text-text-primary">Review &amp; Log Foods</h2>
-                <p className="text-xs text-text-muted tabular-nums">{selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected</p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-text-muted tabular-nums">{selectedCount} {selectedCount === 1 ? 'food' : 'foods'} selected</p>
+                  {!isToday ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-subtle px-2 py-0.5 text-[11px] font-semibold tabular-nums text-warning">
+                      <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
+                      Logging to {selectedDateLabel}
+                    </span>
+                  ) : null}
+                </div>
               </div>
               <button
                 type="button"
@@ -1575,6 +2515,16 @@ export default function FoodLogPage() {
                     </p>
                   ) : null}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveMealFromBatch}
+                  disabled={saving || !selectedCount}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border-default bg-surface px-4 py-2.5 text-sm font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <HiOutlineBookmark size={15} aria-hidden="true" />
+                  Save as Meal
+                </button>
 
                 <div className="flex gap-3">
                   <button
@@ -1845,6 +2795,188 @@ export default function FoodLogPage() {
         ),
         document.body
       ) : null}
+
+      {saveMealModal.open && typeof document !== 'undefined' ? createPortal((
+        <div
+          className="fixed inset-0 z-[350] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-meal-title"
+          onClick={handleCloseSaveMealModal}
+        >
+          <div
+            className="bg-surface rounded-2xl border border-border-subtle shadow-2xl my-auto w-full max-w-md max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-muted/50 px-5 py-4">
+              <div className="min-w-0">
+                <h2 id="save-meal-title" className="text-lg font-bold text-text-primary">
+                  {editingTemplate ? 'Edit Meal Template' : 'Save as Meal'}
+                </h2>
+                <p className="text-xs text-text-muted tabular-nums">
+                  {saveMealModal.items.length} {saveMealModal.items.length === 1 ? 'item' : 'items'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close save meal modal"
+                onClick={handleCloseSaveMealModal}
+                className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary"
+              >
+                <HiOutlineX size={20} />
+              </button>
+            </div>
+
+            <form noValidate onSubmit={handleSaveMealSubmit} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                <div>
+                  <label htmlFor="meal-template-name" className="mb-1 block text-sm text-text-secondary">
+                    Meal name *
+                  </label>
+                  <input
+                    id="meal-template-name"
+                    type="text"
+                    maxLength={MEAL_TEMPLATE_NAME_MAX}
+                    value={saveMealName}
+                    onChange={(e) => {
+                      const cleaned = stripControlChars(e.target.value).slice(0, MEAL_TEMPLATE_NAME_MAX);
+                      setSaveMealName(cleaned);
+                      setSaveMealError('');
+                    }}
+                    placeholder="e.g., High Protein Breakfast"
+                    aria-invalid={Boolean(saveMealError)}
+                    aria-describedby={saveMealError ? 'meal-template-name-error' : undefined}
+                    className="w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/15"
+                  />
+                  {saveMealError ? (
+                    <p id="meal-template-name-error" role="alert" className="mt-1.5 text-xs text-danger">
+                      {saveMealError}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-muted">
+                    Default meal slot
+                  </p>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Default meal slot">
+                    {MEAL_SLOTS.map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        aria-pressed={saveMealMealType === slot.id}
+                        onClick={() => setSaveMealMealType(slot.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                          saveMealMealType === slot.id
+                            ? 'bg-red-600 text-white shadow-sm'
+                            : 'border border-border-subtle bg-surface text-text-secondary hover:border-accent hover:text-accent'
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border-subtle bg-surface-muted/50 p-3">
+                  <ul className="space-y-1.5">
+                    {saveMealModal.items.map((item, index) => (
+                      <li key={`${item.foodId}-${index}`} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 flex-1 break-words text-text-primary [overflow-wrap:anywhere]">{item.foodName}</span>
+                        <span className="shrink-0 tabular-nums text-text-muted">
+                          {formatNumber(getTemplateItemMacros(item).calories)} kcal
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {(() => {
+                    const previewTotals = getTemplateTotals(saveMealModal.items);
+                    return (
+                      <div className="mt-2.5 border-t border-border-subtle pt-2 text-xs tabular-nums">
+                        <p className="font-semibold text-text-primary">
+                          Total: {formatNumber(previewTotals.calories)} kcal
+                        </p>
+                        <p className="mt-0.5 text-text-secondary">
+                          P {previewTotals.protein.toFixed(1)}g · C {previewTotals.carbs.toFixed(1)}g · F {previewTotals.fats.toFixed(1)}g
+                        </p>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              <div className="flex gap-3 border-t border-border-subtle bg-surface-muted/40 px-5 py-4">
+                <button
+                  type="button"
+                  onClick={handleCloseSaveMealModal}
+                  className="flex-1 rounded-xl border border-border-default bg-surface py-2.5 text-sm font-semibold text-text-secondary transition-colors hover:bg-surface-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500"
+                >
+                  {editingTemplate ? 'Update Meal' : 'Save Meal'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+        ),
+        document.body
+      ) : null}
+
+      <ConfirmModal
+        isOpen={copyModal.open}
+        onClose={handleCopyCancel}
+        onConfirm={handleCopyConfirm}
+        title={
+          copyModal.mode === 'yesterday'
+            ? 'Copy Yesterday\u2019s Foods'
+            : copyModal.mode === 'meal'
+              ? `Copy ${copyModal.payload?.label || 'Meal'} to Today`
+              : 'Copy Day to Today'
+        }
+        message={(() => {
+          const sourceLogs = copyModal.logs || [];
+          const total = sourceLogs.reduce((sum, log) => sum + toSafeNum(log.calories), 0);
+          const countLabel = `${sourceLogs.length} ${sourceLogs.length === 1 ? 'item' : 'items'}`;
+          if (copyModal.mode === 'yesterday') {
+            return `Copy ${countLabel} (${formatNumber(total)} kcal) from yesterday into Today?${
+              logs.length > 0 ? ' This will append to today\u2019s existing logs.' : ''
+            }`;
+          }
+          if (copyModal.mode === 'meal') {
+            return `Copy ${countLabel} (${formatNumber(total)} kcal) from ${selectedDateLabel} into Today\u2019s ${copyModal.payload?.label || 'meal'}? This will append to today\u2019s existing logs.`;
+          }
+          return `Copy ${countLabel} (${formatNumber(total)} kcal) from ${selectedDateLabel} to Today?`;
+        })()}
+        loading={copying}
+        confirmLabel="Copy"
+        loadingLabel="Copying..."
+      />
+
+      <ConfirmModal
+        isOpen={clearDayModal.open}
+        onClose={handleClearDayCancel}
+        onConfirm={handleClearDayConfirm}
+        title="Clear Day"
+        message={`Delete all ${logs.length} food ${logs.length === 1 ? 'log' : 'logs'} from ${selectedDateLabel}? This cannot be undone.`}
+        loading={deleting}
+        confirmLabel="Clear Day"
+        loadingLabel="Clearing..."
+      />
+
+      <ConfirmModal
+        isOpen={deleteTemplateModal.open}
+        onClose={handleDeleteTemplateCancel}
+        onConfirm={handleDeleteTemplateConfirm}
+        title="Delete Meal Template"
+        message={`Delete "${deleteTemplateModal.name}" from your saved meals? This cannot be undone.`}
+        loading={false}
+        confirmLabel="Delete"
+      />
 
       <ConfirmModal
         isOpen={deleteModal.open}

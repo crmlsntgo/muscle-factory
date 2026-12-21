@@ -42,6 +42,11 @@ const friendlyLocal = (date) => {
   });
 };
 
+const numericLocal = (date) => {
+  if (!date) return '';
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()}`;
+};
+
 const localToday = () => {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -62,6 +67,9 @@ export default function DatePicker({
   ariaInvalid,
   ariaDescribedBy,
   className = '',
+  triggerClassName = '',
+  triggerContentClassName = '',
+  triggerDateFormat = 'long',
 }) {
   const shouldReduce = useReducedMotion();
   const [open, setOpen] = useState(false);
@@ -153,7 +161,9 @@ export default function DatePicker({
   const blankDays = new Date(viewYear, viewMonth, 1).getDay();
   const totalDays = daysInMonth(viewYear, viewMonth);
 
-  const triggerValue = value ? friendlyLocal(parseLocalYMD(value)) : '';
+  const triggerValue = value
+    ? (triggerDateFormat === 'numeric' ? numericLocal(parseLocalYMD(value)) : friendlyLocal(parseLocalYMD(value)))
+    : '';
   const isTodayDisabled = !inBounds(today);
 
   return (
@@ -175,11 +185,11 @@ export default function DatePicker({
           }
           setOpen((prev) => !prev);
         }}
-        className={`w-full px-4 py-3 rounded-lg border border-border-default bg-surface text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15 transition-colors ${
+        className={`${triggerClassName || 'w-full px-4 py-3 rounded-lg border border-border-default bg-surface text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15 transition-colors'} ${
           disabled ? 'opacity-60 cursor-not-allowed' : ''
         }`}
       >
-        <span className="flex items-center justify-between gap-2">
+        <span className={`flex items-center justify-between gap-2 ${triggerContentClassName}`}>
           <span className={`tabular-nums truncate ${value ? 'text-text-primary' : 'text-text-muted'}`}>
             {triggerValue || placeholder}
           </span>
