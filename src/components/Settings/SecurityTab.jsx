@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Eye, EyeOff, LogOut, Mail, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, LogOut, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { logoutUser } from '../../services/authService';
 import {
@@ -11,6 +11,8 @@ import {
   updatePassword,
 } from 'firebase/auth';
 import { auth } from '../../services/firebase';
+import PasswordRequirements from '../Common/PasswordRequirements';
+import { evaluatePassword } from '../../utils/validators';
 
 const ERROR_MESSAGES = {
   'auth/wrong-password': 'Current password is incorrect.',
@@ -19,18 +21,13 @@ const ERROR_MESSAGES = {
   'auth/requires-recent-login': 'Please sign out and sign back in, then retry.',
 };
 
-const strengthOf = (password) => {
-  if (!password) return 0;
-  let score = 0;
-  if (password.length >= 8) score += 1;
-  if (/[A-Z]/.test(password)) score += 1;
-  if (/[0-9]/.test(password)) score += 1;
-  if (/[^A-Za-z0-9]/.test(password)) score += 1;
-  return score;
-};
+const SEND_COOLDOWN_MS = 60 * 1000;
+const RATE_LIMIT_COOLDOWN_MS = 120 * 1000;
+
+const cooldownStorageKey = (uid) => `mf_verify_email_cooldown_${uid}`;
 
 export default function SecurityTab() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, refreshAccountName } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -39,7 +36,67 @@ export default function SecurityTab() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState('');
+  const [isVerified, setIsVerified] = useState(() => Boolean(user?.emailVerified));
+  const [cooldownUntil, setCooldownUntil] = useState(null);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const [verificationSent, setVerificationSent] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState('');
+  const [focusedNew, setFocusedNew] = useState(false);
+  const [samePasswordError, setSamePasswordError] = useState('');
+
+  useEffect(() => {
+    setIsVerified(Boolean(user?.emailVerified));
+  }, [user?.emailVerified]);
+
+  useEffect(() => {
+    if (isVerified) {
+      try {
+        localStorage.removeItem(cooldownStorageKey(user?.uid || ''));
+      } catch {
+        // Ignore storage errors.
+      }
+      setCooldownUntil(null);
+      setVerificationSent(false);
+      setVerifyMessage('');
+      return undefined;
+    }
+    let saved = null;
+    try {
+      const raw = localStorage.getItem(cooldownStorageKey(user?.uid || ''));
+      if (raw) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > Date.now()) saved = parsed;
+        else localStorage.removeItem(cooldownStorageKey(user?.uid || ''));
+      }
+    } catch {
+      saved = null;
+    }
+    if (saved) setCooldownUntil(saved);
+    return undefined;
+  }, [isVerified, user?.uid]);
+
+  useEffect(() => {
+    if (!cooldownUntil) return undefined;
+    const tick = () => {
+      const sec = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      setCooldownSec(sec);
+      if (sec <= 0) {
+        try {
+          localStorage.removeItem(cooldownStorageKey(user?.uid || ''));
+        } catch {
+          // Ignore storage errors.
+        }
+        setCooldownUntil(null);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [cooldownUntil, user?.uid]);
 
   const hasPasswordProvider = (user?.providerData || []).some((p) => p?.providerId === 'password');
   const hasGoogleProvider = (user?.providerData || []).some((p) => p?.providerId === 'google.com');
@@ -49,10 +106,26 @@ export default function SecurityTab() {
   const newBlank = blank(newPassword);
   const confirmBlank = blank(confirmPassword);
   const passwordsMatch = newPassword === confirmPassword;
-  const newValid = !newBlank && newPassword.length >= 8;
-  const strength = strengthOf(newPassword);
+  const passwordCheck = evaluatePassword(newPassword);
+  const newValid = passwordCheck.isValid;
+  const samePassword = Boolean(currentPassword) && Boolean(newPassword) && newPassword === currentPassword;
+  const invalidNew = !newBlank && !newValid;
   const canChange =
-    !currentBlank && !newBlank && !confirmBlank && newValid && passwordsMatch && !changing;
+    !currentBlank &&
+    !newBlank &&
+    !confirmBlank &&
+    newValid &&
+    passwordsMatch &&
+    !changing &&
+    !samePassword;
+
+  useEffect(() => {
+    if (samePassword) {
+      setSamePasswordError('New password must be different from your current password.');
+    } else {
+      setSamePasswordError('');
+    }
+  }, [samePassword]);
 
   const handleChangePassword = async () => {
     if (!canChange) return;
@@ -68,23 +141,88 @@ export default function SecurityTab() {
       setConfirmPassword('');
     } catch (err) {
       const code = err?.code;
-      setChangeError(ERROR_MESSAGES[code] || 'Failed to update password');
-      toast.error(ERROR_MESSAGES[code] || 'Failed to update password');
+      const message = ERROR_MESSAGES[code] || 'Failed to update password';
+      setChangeError(message);
+      toast.error(message);
     } finally {
       setChanging(false);
     }
   };
 
+  const startCooldown = (ms) => {
+    const uid = user?.uid || '';
+    const existing = cooldownUntil ? Number(cooldownUntil) : 0;
+    const next = Math.max(existing, Date.now() + ms);
+    try {
+      localStorage.setItem(cooldownStorageKey(uid), String(next));
+    } catch {
+      // Ignore storage errors.
+    }
+    setCooldownUntil(next);
+    setCooldownSec(Math.max(0, Math.ceil((next - Date.now()) / 1000)));
+    setVerificationSent(true);
+    return next;
+  };
+
   const handleSendVerification = async () => {
     if (!auth.currentUser || verifying) return;
+    if (cooldownUntil && cooldownUntil > Date.now()) return;
     setVerifying(true);
+    setVerifyMessage('');
     try {
       await sendEmailVerification(auth.currentUser);
+      const next = startCooldown(SEND_COOLDOWN_MS);
+      const sec = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+      setVerifyMessage(
+        `Verification link sent to ${user?.email || 'your email'}. Check your inbox and spam folder. You can resend in ${sec}s.`
+      );
       toast.success('Verification email sent');
-    } catch {
+    } catch (err) {
+      if (err?.code === 'auth/too-many-requests') {
+        const next = startCooldown(RATE_LIMIT_COOLDOWN_MS);
+        const sec = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+        setVerifyMessage(
+          `Please wait ${sec}s before requesting another email. Check your spam folder too.`
+        );
+        toast('Too many requests — please wait before requesting another email.');
+        return;
+      }
       toast.error('Failed to send verification email');
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleRefreshStatus = async () => {
+    if (!auth.currentUser || refreshing) return;
+    setRefreshing(true);
+    try {
+      await auth.currentUser.reload();
+      const nowVerified = Boolean(auth.currentUser.emailVerified);
+      if (nowVerified) {
+        await auth.currentUser.getIdToken(true);
+        try {
+          localStorage.removeItem(cooldownStorageKey(user?.uid || ''));
+        } catch {
+          // Ignore storage errors.
+        }
+        try {
+          await refreshAccountName();
+        } catch {
+          // Best-effort context refresh.
+        }
+        setIsVerified(true);
+        setCooldownUntil(null);
+        setVerificationSent(false);
+        setVerifyMessage('');
+        toast.success('Email verified!');
+      } else {
+        toast('Not verified yet — click the link in your email and try again.');
+      }
+    } catch {
+      toast.error('Failed to refresh verification status');
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -107,7 +245,14 @@ export default function SecurityTab() {
     }
   };
 
-  const strengthLabel = ['Weak', 'Fair', 'Good', 'Strong', 'Very strong'][strength];
+  const cooldownActive = Boolean(cooldownUntil) && cooldownUntil > Date.now();
+  const primaryLabel = verifying
+    ? 'Sending…'
+    : cooldownActive
+      ? `Resend in ${cooldownSec}s`
+      : verificationSent || cooldownActive
+        ? 'Resend Verification Email'
+        : 'Send Verification Email';
 
   return (
     <div className="space-y-6">
@@ -138,6 +283,8 @@ export default function SecurityTab() {
                   type={showNew ? 'text' : 'password'}
                   placeholder="New password"
                   value={newPassword}
+                  onFocus={() => setFocusedNew(true)}
+                  onBlur={() => setFocusedNew(false)}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full rounded-xl bg-surface-muted border border-border-default px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
                 />
@@ -145,6 +292,11 @@ export default function SecurityTab() {
                   {showNew ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                 </button>
               </div>
+              <PasswordRequirements
+                password={newPassword}
+                visible={focusedNew || newPassword.length > 0 || Boolean(changeError) || invalidNew}
+                idPrefix="sec-new"
+              />
               <div className="relative">
                 <input
                   type={showConfirm ? 'text' : 'password'}
@@ -158,17 +310,10 @@ export default function SecurityTab() {
                 </button>
               </div>
             </div>
-            {newPassword ? (
-              <div className="space-y-1">
-                <div className="flex h-1.5 gap-1">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <div key={i} className={`h-full flex-1 rounded-full ${i < strength ? 'bg-accent' : 'bg-surface-muted'}`} />
-                  ))}
-                </div>
-                <p className="text-[11px] text-text-muted tabular-nums">{strengthLabel}</p>
-              </div>
+            {!newBlank && !newValid ? (
+              <p role="alert" className="text-xs text-danger">Password does not meet all requirements below.</p>
             ) : null}
-            {!newBlank && !newValid ? <p role="alert" className="text-xs text-danger">Password must be at least 8 characters.</p> : null}
+            {samePasswordError ? <p role="alert" className="text-xs text-danger">{samePasswordError}</p> : null}
             {!confirmBlank && !passwordsMatch ? <p role="alert" className="text-xs text-danger">Passwords do not match.</p> : null}
             {changeError ? <p role="alert" className="text-xs text-danger">{changeError}</p> : null}
             <div className="flex justify-end">
@@ -191,17 +336,38 @@ export default function SecurityTab() {
               <Mail size={14} className="text-text-muted shrink-0" aria-hidden="true" />
               <span className="text-text-primary">Email verification</span>
             </div>
-            {user?.emailVerified ? (
+            {isVerified ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(16,185,129,0.1)] px-2 py-0.5 text-[11px] font-semibold text-emerald-600 border border-emerald-500/30">
                 <ShieldCheck size={12} aria-hidden="true" />
                 Verified
               </span>
             ) : (
-              <button type="button" disabled={verifying} onClick={handleSendVerification} className="rounded-lg border border-border-default px-2.5 py-1 text-[11px] font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50">
-                Send Verification Email
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={verifying || cooldownActive}
+                  onClick={handleSendVerification}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border border-border-default px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    cooldownActive ? 'text-text-muted' : 'text-text-secondary hover:border-accent hover:text-accent'
+                  } disabled:opacity-50 tabular-nums`}
+                >
+                  {verifying ? 'Sending…' : primaryLabel}
+                </button>
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  onClick={handleRefreshStatus}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2.5 py-1 text-[11px] font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+                  Refresh status
+                </button>
+              </div>
             )}
           </div>
+          {verifyMessage ? (
+            <p role="status" className="text-xs text-text-secondary break-words">{verifyMessage}</p>
+          ) : null}
           <button type="button" onClick={handleSendReset} className="rounded-lg border border-border-default px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent">
             Send password reset email
           </button>
