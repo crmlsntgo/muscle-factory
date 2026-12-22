@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { registerUser } from '../services/authService';
 import { createUserClient } from '../services/firestoreService';
 import MarketingNavbar from '../components/Layout/MarketingNavbar';
+import PasswordRequirements from '../components/Common/PasswordRequirements';
+import { evaluatePassword } from '../utils/validators';
 import toast from 'react-hot-toast';
 import { FaDumbbell } from 'react-icons/fa';
 import { HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi';
@@ -52,8 +54,8 @@ const validateEmailField = (value) => {
 
 const validatePasswordField = (value) => {
   if (!value) return 'Enter a password.';
-  if (value.length < AUTH_LIMITS.password.min) return `Password must be at least ${AUTH_LIMITS.password.min} characters.`;
   if (value.length > AUTH_LIMITS.password.max) return `Password must be at most ${AUTH_LIMITS.password.max} characters.`;
+  if (!evaluatePassword(value).isValid) return 'Password does not meet all requirements below.';
   return '';
 };
 
@@ -80,6 +82,7 @@ export default function RegisterPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({ name: '', email: '', password: '', confirm: '' });
   const [touched, setTouched] = useState({ name: false, email: false, password: false, confirm: false });
+  const [focusedPassword, setFocusedPassword] = useState(false);
   const navigate = useNavigate();
   const nameRef = useRef(null);
   const emailRef = useRef(null);
@@ -263,14 +266,16 @@ export default function RegisterPage() {
                   ref={passwordRef}
                   type={showPassword ? 'text' : 'password'}
                   maxLength={AUTH_LIMITS.password.max}
-                  autoComplete="new-password"
-                  value={password}
+                   autoComplete="new-password"
+                   value={password}
+                  onFocus={() => setFocusedPassword(true)}
                   onChange={(e) => {
                     const val = e.target.value.slice(0, AUTH_LIMITS.password.max);
                     setPassword(val);
                     if (!validatePasswordField(val)) setErrors((prev) => ({ ...prev, password: '' }));
                   }}
                   onBlur={(e) => {
+                    setFocusedPassword(false);
                     const val = e.currentTarget.value;
                     setTouched((prev) => ({ ...prev, password: true }));
                     const err = validatePasswordField(val);
@@ -291,6 +296,13 @@ export default function RegisterPage() {
                   {showPassword ? <HiOutlineEyeOff size={18} /> : <HiOutlineEye size={18} />}
                 </button>
               </div>
+               <PasswordRequirements
+                 password={password}
+                 visible={focusedPassword || password.length > 0 || Boolean(errors.password)}
+                 idPrefix="register"
+                 variant="dark"
+                 className="mt-3"
+               />
               {errors.password && touched.password ? (
                 <p id="register-password-error" role="alert" className="mt-1.5 text-xs text-red-400">
                   {errors.password}
