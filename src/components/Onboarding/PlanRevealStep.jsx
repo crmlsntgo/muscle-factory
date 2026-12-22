@@ -17,27 +17,26 @@ export default function PlanRevealStep({
   onSetStatsNow,
 }) {
   if (statsConfigured && stats) {
-    const total =
-      (stats.macros?.protein || 0) + (stats.macros?.carbs || 0) + (stats.macros?.fats || 0) || 1;
-    const share = (grams) => Math.min(100, ((grams || 0) / total) * 100);
     const macroKcal = (key) => {
       if (key === 'fats') return Math.round((stats.macros?.[key] || 0) * 9);
       return Math.round((stats.macros?.[key] || 0) * 4);
     };
-    const macroPercent = (key) => {
-      const totalCal = (stats.targetCalories || 0) > 0 ? stats.targetCalories : 1;
-      return Math.min(100, Math.round((macroKcal(key) / totalCal) * 100));
-    };
+    const totalKcal =
+      macroKcal('protein') + macroKcal('carbs') + macroKcal('fats') || 1;
+    const kcalShare = (key) =>
+      Math.min(100, ((macroKcal(key) || 0) / totalKcal) * 100);
+    const macroPercent = (key) =>
+      Math.min(100, Math.round((macroKcal(key) / totalKcal) * 100));
     return (
-      <div className="flex flex-1 flex-col justify-center space-y-8">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center space-y-6 text-center">
         <div className="space-y-2">
           <h1 className="text-2xl font-bold text-white sm:text-3xl">Your plan is ready</h1>
           <p className="text-zinc-300">Here is your personalized daily target.</p>
         </div>
 
-        <div className="mx-auto w-full max-w-xl space-y-6 rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 sm:p-8">
+        <div className="w-full space-y-6 rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 sm:p-8">
           <div className="space-y-1 text-center">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Daily Target kcal</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Daily Target</p>
             <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
               {goalPillLabel(stats.goal || 'maintain')}
             </span>
@@ -57,9 +56,9 @@ export default function PlanRevealStep({
           <div className="space-y-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400 text-center">Macros</p>
             <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-              <div className="h-full" style={{ width: `${share(stats.macros?.protein)}%`, backgroundColor: '#ef4444' }} />
-              <div className="h-full" style={{ width: `${share(stats.macros?.carbs)}%`, backgroundColor: '#818cf8' }} />
-              <div className="h-full" style={{ width: `${share(stats.macros?.fats)}%`, backgroundColor: '#f59e0b' }} />
+              <div className="h-full" style={{ width: `${kcalShare('protein')}%`, backgroundColor: '#ef4444' }} />
+              <div className="h-full" style={{ width: `${kcalShare('carbs')}%`, backgroundColor: '#818cf8' }} />
+              <div className="h-full" style={{ width: `${kcalShare('fats')}%`, backgroundColor: '#f59e0b' }} />
             </div>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -74,7 +73,7 @@ export default function PlanRevealStep({
                   </div>
                   <p className="text-sm font-black tabular-nums text-white">{Math.round(stats.macros?.[item.key] || 0)}g</p>
                   <p className="text-[11px] tabular-nums text-zinc-400">
-                    {macroKcal(item.key)} kcal · {macroPercent(item.key)}%
+                    {formatNumber(macroKcal(item.key))} kcal · {macroPercent(item.key)}%
                   </p>
                 </div>
               ))}
@@ -82,7 +81,7 @@ export default function PlanRevealStep({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => onGoDashboard('completed')}
@@ -96,20 +95,20 @@ export default function PlanRevealStep({
   }
 
   return (
-    <div className="flex flex-1 flex-col justify-center space-y-8">
+    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center space-y-6 text-center">
       <div className="space-y-2">
         <h1 className="text-2xl font-bold text-white sm:text-3xl">You&apos;re all set</h1>
         <p className="text-zinc-300">Customize your targets anytime from Profile.</p>
       </div>
 
-      <div className="mx-auto w-full max-w-xl rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 sm:p-8">
+      <div className="w-full rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 sm:p-8">
         <p className="text-zinc-300">
           Body stats were skipped, so live targets are using baseline defaults. Set them now for a
           personalized plan.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           onClick={onSetStatsNow}

@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useState } from 'react';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { calculateAll } from '../../utils/calculators';
 import { ACTIVITY_LEVELS, GOAL_PRESETS } from '../../utils/constants';
 import { formatNumber } from '../../utils/formatters';
@@ -33,6 +33,7 @@ const activitySubtitle = (value) => {
 
 function BodyStatsStep({ value, onChange, onNext }, ref) {
   const [errors, setErrors] = useState({});
+  const cmBeforeFtRef = useRef(null);
 
   const gender = value?.gender || 'male';
   const age = value?.age ?? 25;
@@ -90,8 +91,24 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
   const handleUnitToggleHeight = (unit) => {
     if (heightUnit === unit) return;
     const num = toSafeNum(heightValue);
-    const converted = unit === 'ft' ? num / 30.48 : num * 30.48;
-    const rounded = unit === 'ft' ? Math.round(converted * 100) / 100 : Math.round(converted * 10) / 10;
+    if (heightUnit === 'cm' && unit === 'ft') {
+      cmBeforeFtRef.current = num;
+      const converted = num / 30.48;
+      const rounded = Math.round(converted * 100) / 100;
+      onChange({ ...value, heightUnit: unit, heightValue: rounded.toString() });
+      return;
+    }
+    let restored = num * 30.48;
+    if (
+      cmBeforeFtRef.current !== null &&
+      Math.abs(num * 30.48 - cmBeforeFtRef.current) < 0.05
+    ) {
+      restored = cmBeforeFtRef.current;
+      cmBeforeFtRef.current = null;
+    } else {
+      cmBeforeFtRef.current = null;
+    }
+    const rounded = Math.round(restored * 10) / 10;
     onChange({ ...value, heightUnit: unit, heightValue: rounded.toString() });
   };
 
@@ -142,18 +159,18 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
         <p className="text-zinc-300">Your stats power every recommendation on the dashboard.</p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="space-y-5">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <div className="space-y-4">
           <div className="space-y-2">
             <p className="text-sm font-semibold text-white">Gender</p>
-            <div className="inline-flex w-full max-w-xs rounded-xl border border-white/15 bg-white/[0.03] p-1 sm:w-auto">
+            <div className="grid w-full grid-cols-2 rounded-xl border border-white/15 bg-white/[0.03] p-1">
               {GENDER_OPTIONS.map((option) => (
                 <button
                   key={option}
                   type="button"
                   aria-pressed={gender === option}
                   onClick={() => onChange({ ...value, gender: option })}
-                  className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                  className={`w-full rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
                     gender === option ? 'bg-red-600 text-white' : 'text-zinc-300 hover:text-white'
                   }`}
                 >
@@ -171,7 +188,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
               max={100}
               value={age}
               onChange={(e) => onChange({ ...value, age: e.target.value })}
-              className="w-full max-w-xs rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
+              className="w-full rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
             />
             {errors.age ? <p role="alert" className="text-xs text-red-400">{errors.age}</p> : null}
           </div>
@@ -184,7 +201,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                 step={heightUnit === 'ft' ? 0.01 : 1}
                 value={heightValue}
                 onChange={(e) => onChange({ ...value, heightValue: e.target.value })}
-                className="w-full max-w-xs flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
+                className="flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
               />
               <div className="flex shrink-0 rounded-full border border-white/15 bg-white/[0.03] p-0.5">
                 {HEIGHT_UNITS.map((unit) => (
@@ -214,7 +231,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                 step={0.1}
                 value={weightValue}
                 onChange={(e) => onChange({ ...value, weightValue: e.target.value })}
-                className="w-full max-w-xs flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
+                className="flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
               />
               <div className="flex shrink-0 rounded-full border border-white/15 bg-white/[0.03] p-0.5">
                 {WEIGHT_UNITS.map((unit) => (
@@ -247,7 +264,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => onChange({ ...value, activityLevel: level.value })}
-                    className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors ${
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
                       selected
                         ? 'border-red-500 bg-red-500/10 ring-1 ring-red-500/40 text-white'
                         : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06] text-zinc-200 hover:text-white'
@@ -272,7 +289,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
           </div>
         </div>
 
-        <div className="sticky-card space-y-5 rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 border-t-red-500/40 sm:p-6">
+        <div className="lg:self-start lg:sticky lg:top-8 space-y-5 rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 border-t-red-500/40 sm:p-6">
           <div className="space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Daily target</p>
             <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
@@ -313,7 +330,7 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                   </div>
                   <p className="text-sm font-black tabular-nums text-white">{Math.round(calc.macros[item.key] || 0)}g</p>
                   <p className="text-[11px] tabular-nums text-zinc-400">
-                    {macroKcal(item.key)} kcal · {macroPercent(item.key)}%
+                    {formatNumber(macroKcal(item.key))} kcal · {macroPercent(item.key)}%
                   </p>
                 </div>
               ))}

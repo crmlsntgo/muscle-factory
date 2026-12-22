@@ -269,13 +269,15 @@ export default function OnboardingPage() {
             ) : (
               <span className="tabular-nums text-xs text-zinc-300">100%</span>
             )}
-            <button
-              type="button"
-              onClick={handleTopSkip}
-              className="rounded-full border border-white/15 bg-white/[0.03] px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
-            >
-              Skip setup
-            </button>
+            {step < 3 ? (
+              <button
+                type="button"
+                onClick={handleTopSkip}
+                className="rounded-full border border-white/15 bg-white/[0.03] px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+              >
+                Skip setup
+              </button>
+            ) : null}
           </div>
         </div>
       </header>
