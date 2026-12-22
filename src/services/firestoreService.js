@@ -1262,24 +1262,122 @@ export const deleteNotification = async (docId) => {
 };
 
 // ─── Gym Logs ───────────────────────────────────────────
-export const createGymLog = async (data) => {
-  const subscriptionType = String(data?.subscriptionType || '').trim().toLowerCase();
+export const getManilaTodayStr = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+const GYM_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const GYM_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const normalizeGymSubscriptionType = (value) =>
+  String(value || '').trim().toLowerCase() === 'monthly subscription'
+    ? 'monthly subscription'
+    : 'daily pass';
+
+const resolveCurrentActor = async (actorOverride = null) => {
+  const current = auth.currentUser;
+  const uid = current?.uid || null;
+  const email = normalizeEmail(current?.email) || null;
+  const displayName = current?.displayName || null;
+
+  let isSuper = null;
+  if (typeof actorOverride === 'boolean') {
+    isSuper = actorOverride;
+  } else if (actorOverride && typeof actorOverride.isSuperAdmin === 'boolean') {
+    isSuper = actorOverride.isSuperAdmin;
+  }
+
+  if (isSuper === null) {
+    if (!uid) {
+      isSuper = false;
+    } else {
+      try {
+        const snap = await getDoc(doc(db, 'superAdmins', uid));
+        isSuper = snap.exists();
+      } catch {
+        isSuper = false;
+      }
+    }
+  }
+
+  return {
+    uid,
+    email,
+    displayName,
+    role: isSuper ? 'super-admin' : 'admin',
+    isSuperAdmin: !!isSuper,
+  };
+};
+
+const snapshotLogForAudit = (data) => ({
+  memberName: data?.memberName ?? '',
+  date: data?.date ?? null,
+  subscriptionType: data?.subscriptionType ?? null,
+  timeIn: data?.timeIn ?? null,
+  timeOut: data?.timeOut ?? null,
+  approved: !!data?.approved,
+  status: data?.status ?? 'active',
+  membershipOverride: !!data?.membershipOverride,
+  membershipOverrideReason: data?.membershipOverrideReason ?? '',
+  membershipEligibility: data?.membershipEligibility ?? null,
+  membershipOverlap: !!data?.membershipOverlap,
+});
+
+const buildAuditPayload = ({
+  targetLogId,
+  memberName,
+  logDate,
+  action,
+  actor,
+  reason,
+  before,
+  after,
+  requestId = null,
+  requestedBy = null,
+}) => ({
+  targetLogId,
+  memberName: typeof memberName === 'string' ? memberName : '',
+  logDate: logDate || null,
+  action,
+  actorUid: actor?.uid || null,
+  actorRole: actor?.role === 'super-admin' ? 'super-admin' : 'admin',
+  actorEmail: actor?.email || null,
+  actorName: actor?.displayName || null,
+  reason: typeof reason === 'string' ? reason.slice(0, 300) : '',
+  before: before && typeof before === 'object' ? before : null,
+  after: after && typeof after === 'object' ? after : {},
+  requestId: requestId || null,
+  requestedBy: requestedBy || null,
+  createdAt: serverTimestamp(),
+});
+
+const createGymLogError = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
+export const createGymLog = async (data, options = {}) => {
+  const actor = await resolveCurrentActor(options.actor);
+  const rawSubscriptionType = String(data?.subscriptionType || '').trim().toLowerCase();
+  const subscriptionType = normalizeGymSubscriptionType(rawSubscriptionType);
   const rawClientId = getCanonicalClientId(data);
   const clientId = typeof rawClientId === 'string' ? rawClientId.trim() || null : rawClientId || null;
+  const approvedValue = actor.isSuperAdmin ? !!data?.approved : false;
 
   if (!clientId) {
-    if (subscriptionType !== 'daily pass') {
-      const error = new Error('Select an active member before recording attendance.');
-      error.code = 'missing-client';
-      throw error;
+    if (rawSubscriptionType !== 'daily pass') {
+      throw createGymLogError('missing-client', 'Select an active member before recording attendance.');
     }
 
     const memberName =
       typeof data?.memberName === 'string' ? data.memberName.replace(/\s+/g, ' ').trim() : '';
     if (!memberName) {
-      const error = new Error('Enter a walk-in guest name before recording attendance.');
-      error.code = 'missing-member-name';
-      throw error;
+      throw createGymLogError('missing-member-name', 'Enter a walk-in guest name before recording attendance.');
     }
 
     return runTransaction(db, async (transaction) => {
@@ -1289,7 +1387,7 @@ export const createGymLog = async (data) => {
         clientId: null,
         memberName,
         subscriptionType: 'daily pass',
-        approved: false,
+        approved: approvedValue,
         status: 'active',
         membershipEligibility: 'daily-pass',
         membershipOverlap: false,
@@ -1302,18 +1400,16 @@ export const createGymLog = async (data) => {
     });
   }
 
-  return runTransaction(db, async (transaction) => {
+  let overrideContext = null;
+
+  const newLogId = await runTransaction(db, async (transaction) => {
     const clientSnap = await transaction.get(doc(db, 'clients', clientId));
     if (!clientSnap.exists()) {
-      const error = new Error('The selected member no longer exists.');
-      error.code = 'client-not-found';
-      throw error;
+      throw createGymLogError('client-not-found', 'The selected member no longer exists.');
     }
     const client = { id: clientSnap.id, ...clientSnap.data() };
     if (client.status === 'archived') {
-      const error = new Error('Archived members cannot receive new attendance records.');
-      error.code = 'archived-client';
-      throw error;
+      throw createGymLogError('archived-client', 'Archived members cannot receive new attendance records.');
     }
 
     const guardRef = doc(db, 'attendanceGuards', `${clientId}_${data.date}`);
@@ -1324,20 +1420,28 @@ export const createGymLog = async (data) => {
     );
     const eligibility = evaluateMembershipEligibility(
       membershipSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
-      { subscriptionType: data.subscriptionType, date: data.date }
+      { subscriptionType, date: data.date }
     );
     const overrideReason =
       typeof data.membershipOverrideReason === 'string'
         ? data.membershipOverrideReason.trim()
         : '';
+    const usesOverride = !!data.membershipOverride;
+
     if (!eligibility.eligible && subscriptionType !== 'daily pass') {
-      if (!hasValidMembershipOverride(data.membershipOverride, overrideReason)) {
-        const error = new Error(
+      if (!hasValidMembershipOverride(usesOverride, overrideReason)) {
+        throw createGymLogError(
+          'membership-ineligible',
           'This member does not have an active membership for the selected date. An admin override reason is required.'
         );
-        error.code = 'membership-ineligible';
-        throw error;
       }
+    }
+
+    if (usesOverride && !actor.isSuperAdmin && overrideReason.length < 5) {
+      throw createGymLogError(
+        'audit-reason-required',
+        'Override reason must be at least 5 characters for the audit trail.'
+      );
     }
 
     const existingSnap = await getDocs(
@@ -1351,32 +1455,77 @@ export const createGymLog = async (data) => {
       existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
     );
     if (hasOpenCheckIn) {
-      const error = new Error('This member already has an open check-in for this date.');
-      error.code = 'duplicate-open-check-in';
-      throw error;
+      throw createGymLogError('duplicate-open-check-in', 'This member already has an open check-in for this date.');
     }
 
     const newRef = doc(collection(db, 'gymLogs'));
-    transaction.set(newRef, {
+    const logPayload = {
       ...data,
       clientId,
       memberName: client.name,
-      approved: !!data.approved,
+      subscriptionType,
+      approved: approvedValue,
       status: 'active',
       membershipEligibility: eligibility.reason,
       membershipOverlap: eligibility.overlapping,
-      membershipOverride: !!data.membershipOverride,
-      ...(data.membershipOverride
-        ? { membershipOverrideReason: overrideReason }
-        : {}),
+      membershipOverride: usesOverride,
+      ...(usesOverride ? { membershipOverrideReason: overrideReason } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+
+    if (usesOverride) {
+      const auditRef = doc(collection(db, 'gymLogAuditLogs'));
+      logPayload.lastAuditId = auditRef.id;
+      transaction.set(newRef, logPayload);
+      transaction.set(
+        auditRef,
+        buildAuditPayload({
+          targetLogId: newRef.id,
+          memberName: client.name,
+          logDate: data.date,
+          action: 'create_override',
+          actor,
+          reason: overrideReason,
+          before: null,
+          after: snapshotLogForAudit(logPayload),
+        })
+      );
+      overrideContext = {
+        logId: newRef.id,
+        memberName: client.name,
+        date: data.date,
+        reason: overrideReason,
+      };
+    } else {
+      transaction.set(newRef, logPayload);
+    }
 
     transaction.set(guardRef, { clientId, date: data.date, updatedAt: serverTimestamp() }, { merge: true });
 
     return newRef.id;
   });
+
+  if (overrideContext) {
+    try {
+      await createNotification({
+        type: 'gym_log_override_alert',
+        title: 'Membership Override Logged',
+        message: `Override used for ${overrideContext.memberName} on ${overrideContext.date}: ${overrideContext.reason}`,
+        recipientRole: 'super-admin',
+        metadata: {
+          logId: overrideContext.logId,
+          memberName: overrideContext.memberName,
+          date: overrideContext.date,
+          reason: overrideContext.reason,
+        },
+      });
+    } catch {
+      // Best-effort alert; the audit log is the source of truth.
+    }
+  }
+
+  return newLogId;
 };
 
 export const getGymLogs = async () => {
@@ -1394,33 +1543,143 @@ export const getGymLogs = async () => {
   });
 };
 
-export const updateGymLog = async (docId, data) => {
+export const checkOutGymLog = async (docId, timeOut) => {
+  if (!docId) throw createGymLogError('invalid-log-id', 'Gym log ID is required.');
+  const trimmedTimeOut = typeof timeOut === 'string' ? timeOut.trim() : '';
+  if (!GYM_TIME_RE.test(trimmedTimeOut)) {
+    throw createGymLogError('invalid-time', 'Enter a valid HH:mm check-out time.');
+  }
+  const actor = await resolveCurrentActor();
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+
   return runTransaction(db, async (transaction) => {
-    const existingSnap = await transaction.get(doc(db, 'gymLogs', docId));
-    if (!existingSnap.exists()) throw new Error('Gym log entry not found.');
+    const ref = doc(db, 'gymLogs', docId);
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw createGymLogError('log-not-found', 'Gym log entry not found.');
+    const existing = snap.data();
+    if (existing.status === 'void') {
+      throw createGymLogError('log-voided', 'Voided entries cannot be checked out.');
+    }
+    if (existing.timeOut) {
+      throw createGymLogError('already-checked-out', 'This entry already has a time-out.');
+    }
+
+    transaction.update(ref, {
+      timeOut: trimmedTimeOut,
+      checkedOutBy: actor.uid,
+      checkedOutAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+};
+
+export const setGymLogApproval = async (docId, approved, options = {}) => {
+  if (!docId) throw createGymLogError('invalid-log-id', 'Gym log ID is required.');
+  const actor = await resolveCurrentActor(options.actor);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+
+  return runTransaction(db, async (transaction) => {
+    const ref = doc(db, 'gymLogs', docId);
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw createGymLogError('log-not-found', 'Gym log entry not found.');
+    const existing = snap.data();
+    if (existing.status === 'void') {
+      throw createGymLogError('log-voided', 'Voided entries cannot be approved.');
+    }
+
+    const nextApproved = !!approved;
+    const updatePayload = {
+      approved: nextApproved,
+      approvedBy: actor.uid,
+      approvedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (actor.isSuperAdmin) {
+      const auditRef = doc(collection(db, 'gymLogAuditLogs'));
+      updatePayload.lastAuditId = auditRef.id;
+      transaction.update(ref, updatePayload);
+      transaction.set(
+        auditRef,
+        buildAuditPayload({
+          targetLogId: docId,
+          memberName: existing.memberName,
+          logDate: existing.date,
+          action: nextApproved ? 'approve' : 'unapprove',
+          actor,
+          reason: typeof options.reason === 'string' ? options.reason : '',
+          before: snapshotLogForAudit(existing),
+          after: snapshotLogForAudit({ ...existing, approved: nextApproved }),
+        })
+      );
+    } else {
+      transaction.update(ref, updatePayload);
+    }
+  });
+};
+
+export const updateGymLog = async (docId, data, options = {}) => {
+  const input = data || {};
+  const providedKeys = Object.keys(input).filter((key) => input[key] !== undefined);
+  if (providedKeys.length === 1 && providedKeys[0] === 'approved') {
+    return setGymLogApproval(docId, input.approved, options);
+  }
+
+  if (!docId) throw createGymLogError('invalid-log-id', 'Gym log ID is required.');
+  const actor = await resolveCurrentActor(options.actor);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+
+  const trimmedReason =
+    typeof options.reason === 'string' ? options.reason.replace(/\s+/g, ' ').trim() : '';
+  if (!actor.isSuperAdmin && trimmedReason.length < 5) {
+    throw createGymLogError(
+      'audit-reason-required',
+      'A reason of at least 5 characters is required to edit attendance today.'
+    );
+  }
+
+  const notificationContext = await runTransaction(db, async (transaction) => {
+    const ref = doc(db, 'gymLogs', docId);
+    const existingSnap = await transaction.get(ref);
+    if (!existingSnap.exists()) throw createGymLogError('log-not-found', 'Gym log entry not found.');
 
     const existingData = existingSnap.data();
-    if (data.clientId && data.clientId !== existingData.clientId) {
-      const error = new Error('Attendance member cannot be changed after check-in.');
-      error.code = 'immutable-attendance-client';
-      throw error;
-    }
-    if (data.memberName && data.memberName !== existingData.memberName) {
-      const error = new Error('Attendance member name is a historical snapshot and cannot be changed.');
-      error.code = 'immutable-attendance-member';
-      throw error;
+    if (!actor.isSuperAdmin && existingData.status === 'void') {
+      throw createGymLogError('log-voided', 'Voided entries cannot be edited by admins.');
     }
 
-    const dateChanged = data.date !== undefined && data.date !== existingData.date;
-    const subscriptionChanged =
-      data.subscriptionType !== undefined &&
-      data.subscriptionType !== existingData.subscriptionType;
-    const nextDate = data.date || existingData.date;
-    const nextSubscriptionType = data.subscriptionType || existingData.subscriptionType;
-    const normalizedNextSub = String(nextSubscriptionType || '').trim().toLowerCase();
+    if (input.clientId !== undefined && input.clientId !== existingData.clientId) {
+      throw createGymLogError('immutable-attendance-client', 'Attendance member cannot be changed after check-in.');
+    }
+    if (input.memberName !== undefined && input.memberName !== existingData.memberName) {
+      throw createGymLogError('immutable-attendance-member', 'Attendance member name is a historical snapshot and cannot be changed.');
+    }
+
+    const existingSub = normalizeGymSubscriptionType(existingData.subscriptionType);
+    const nextSubscriptionType = normalizeGymSubscriptionType(
+      input.subscriptionType !== undefined ? input.subscriptionType : existingData.subscriptionType
+    );
+
+    if (!actor.isSuperAdmin && existingSub === 'daily pass' && nextSubscriptionType === 'monthly subscription') {
+      throw createGymLogError('cash-downgrade-blocked', 'Changing a Daily Pass into a Monthly Subscription is not allowed.');
+    }
+
+    if (
+      !actor.isSuperAdmin &&
+      existingData.timeOut &&
+      input.timeOut !== undefined &&
+      !input.timeOut
+    ) {
+      throw createGymLogError('timeout-clear-blocked', 'An existing time-out cannot be cleared.');
+    }
+
+    const dateChanged =
+      input.date !== undefined && input.date !== existingData.date;
+    const subscriptionChanged = nextSubscriptionType !== existingSub;
+    const nextDate = input.date !== undefined ? input.date : existingData.date;
     let eligibilityFields = {};
 
-    const guardDate = data.date || existingData.date;
+    const guardDate = nextDate;
     const guardRef =
       existingData.clientId && guardDate
         ? doc(db, 'attendanceGuards', `${existingData.clientId}_${guardDate}`)
@@ -1440,19 +1699,21 @@ export const updateGymLog = async (docId, data) => {
         { subscriptionType: nextSubscriptionType, date: nextDate }
       );
       const overrideReason =
-        typeof data.membershipOverrideReason === 'string'
-          ? data.membershipOverrideReason.trim()
+        typeof input.membershipOverrideReason === 'string'
+          ? input.membershipOverrideReason.trim()
           : typeof existingData.membershipOverrideReason === 'string'
             ? existingData.membershipOverrideReason
             : '';
-      const override = data.membershipOverride ?? existingData.membershipOverride;
-      if (!eligibility.eligible && normalizedNextSub !== 'daily pass' &&
-        !hasValidMembershipOverride(override, overrideReason)) {
-        const error = new Error(
+      const override = input.membershipOverride ?? existingData.membershipOverride;
+      if (
+        !eligibility.eligible &&
+        nextSubscriptionType !== 'daily pass' &&
+        !hasValidMembershipOverride(override, overrideReason)
+      ) {
+        throw createGymLogError(
+          'membership-ineligible',
           'This member does not have an active membership for the selected date. An admin override reason is required.'
         );
-        error.code = 'membership-ineligible';
-        throw error;
       }
       eligibilityFields = {
         membershipEligibility: eligibility.reason,
@@ -1462,13 +1723,13 @@ export const updateGymLog = async (docId, data) => {
       };
     }
 
-    const nextTimeOut = data.timeOut !== undefined ? data.timeOut : existingData.timeOut;
+    const nextTimeOut = input.timeOut !== undefined ? input.timeOut : existingData.timeOut;
     if (existingData.clientId && !nextTimeOut && existingData.status !== 'void') {
       const duplicateSnap = await getDocs(
         query(
           collection(db, 'gymLogs'),
           where('clientId', '==', existingData.clientId),
-          where('date', '==', data.date || existingData.date)
+          where('date', '==', nextDate)
         )
       );
       const hasDuplicate = hasOpenGymCheckIn(
@@ -1476,43 +1737,141 @@ export const updateGymLog = async (docId, data) => {
         docId
       );
       if (hasDuplicate) {
-        const error = new Error('This member already has another open check-in for this date.');
-        error.code = 'duplicate-open-check-in';
-        throw error;
+        throw createGymLogError('duplicate-open-check-in', 'This member already has another open check-in for this date.');
       }
     }
 
-    const sanitizedData = Object.fromEntries(
-      Object.entries(data || {}).filter(([, value]) => value !== undefined)
-    );
+    const sanitizedData = {};
+    if (actor.isSuperAdmin) {
+      if (input.subscriptionType !== undefined) {
+        sanitizedData.subscriptionType = nextSubscriptionType;
+      }
+      if (input.date !== undefined) sanitizedData.date = input.date;
+      if (input.timeIn !== undefined) sanitizedData.timeIn = input.timeIn;
+      if (input.timeOut !== undefined) sanitizedData.timeOut = input.timeOut;
+      if (input.membershipOverride !== undefined) {
+        sanitizedData.membershipOverride = !!input.membershipOverride;
+      }
+      if (input.membershipOverrideReason !== undefined) {
+        sanitizedData.membershipOverrideReason = input.membershipOverrideReason;
+      }
+    } else {
+      if (input.subscriptionType !== undefined) {
+        sanitizedData.subscriptionType = nextSubscriptionType;
+      }
+      if (input.timeIn !== undefined) {
+        sanitizedData.timeIn = typeof input.timeIn === 'string' ? input.timeIn.trim() : input.timeIn;
+      }
+      if (input.timeOut !== undefined) {
+        sanitizedData.timeOut = typeof input.timeOut === 'string' ? input.timeOut.trim() : input.timeOut;
+      }
+      if (input.membershipOverride !== undefined) {
+        sanitizedData.membershipOverride = !!input.membershipOverride;
+      }
+      if (input.membershipOverrideReason !== undefined) {
+        sanitizedData.membershipOverrideReason = input.membershipOverrideReason;
+      }
+    }
 
-    transaction.update(doc(db, 'gymLogs', docId), {
+    const mergedForAudit = { ...existingData, ...sanitizedData, ...eligibilityFields };
+    const auditRef = doc(collection(db, 'gymLogAuditLogs'));
+
+    transaction.update(ref, {
       ...sanitizedData,
-      ...(existingData.memberName !== undefined ? { memberName: existingData.memberName } : {}),
-      clientId: existingData.clientId ?? null,
       ...eligibilityFields,
+      ...(actor.isSuperAdmin ? {} : { lastAuditId: auditRef.id }),
       updatedAt: serverTimestamp(),
     });
 
+    transaction.set(
+      auditRef,
+      buildAuditPayload({
+        targetLogId: docId,
+        memberName: existingData.memberName,
+        logDate: existingData.date,
+        action: actor.isSuperAdmin ? 'edit_superadmin' : 'edit_today',
+        actor,
+        reason: trimmedReason,
+        before: snapshotLogForAudit(existingData),
+        after: snapshotLogForAudit(mergedForAudit),
+      })
+    );
+
     if (guardRef) {
-      transaction.set(guardRef, { clientId: existingData.clientId, date: guardDate, updatedAt: serverTimestamp() }, { merge: true });
+      transaction.set(
+        guardRef,
+        { clientId: existingData.clientId, date: guardDate, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
     }
+
+    return actor.isSuperAdmin
+      ? null
+      : {
+          memberName: existingData.memberName,
+          date: existingData.date,
+          reason: trimmedReason,
+        };
   });
+
+  if (notificationContext) {
+    try {
+      await createNotification({
+        type: 'gym_log_edit_alert',
+        title: 'Attendance Log Edited Today',
+        message: `${notificationContext.memberName} was edited on ${notificationContext.date}: ${notificationContext.reason}`,
+        recipientRole: 'super-admin',
+        metadata: {
+          logId: docId,
+          memberName: notificationContext.memberName,
+          date: notificationContext.date,
+          reason: notificationContext.reason,
+        },
+      });
+    } catch {
+      // Best-effort alert; the audit log is the source of truth.
+    }
+  }
 };
 
-export const voidGymLog = async (docId) => {
+export const voidGymLog = async (docId, options = {}) => {
+  const actor = await resolveCurrentActor(options.actor);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+  const reason =
+    typeof options.reason === 'string' && options.reason.trim()
+      ? options.reason.trim()
+      : 'Superadmin action';
+
   return runTransaction(db, async (transaction) => {
-    const snap = await transaction.get(doc(db, 'gymLogs', docId));
-    if (!snap.exists()) throw new Error('Gym log entry not found.');
+    const ref = doc(db, 'gymLogs', docId);
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw createGymLogError('log-not-found', 'Gym log entry not found.');
     const data = snap.data();
     const clientId = data.clientId || null;
     const date = data.date || null;
+    const auditRef = doc(collection(db, 'gymLogAuditLogs'));
 
-    transaction.update(doc(db, 'gymLogs', docId), {
+    transaction.update(ref, {
       status: 'void',
       voidedAt: serverTimestamp(),
+      voidedBy: actor.uid,
+      lastAuditId: auditRef.id,
       updatedAt: serverTimestamp(),
     });
+
+    transaction.set(
+      auditRef,
+      buildAuditPayload({
+        targetLogId: docId,
+        memberName: data.memberName,
+        logDate: date,
+        action: 'void',
+        actor,
+        reason,
+        before: snapshotLogForAudit(data),
+        after: snapshotLogForAudit({ ...data, status: 'void' }),
+      })
+    );
 
     if (clientId && date) {
       const guardRef = doc(db, 'attendanceGuards', `${clientId}_${date}`);
@@ -1521,11 +1880,19 @@ export const voidGymLog = async (docId) => {
   });
 };
 
-export const restoreGymLog = async (docId) => {
-  if (!docId) throw new Error('Gym log ID is required.');
+export const restoreGymLog = async (docId, options = {}) => {
+  if (!docId) throw createGymLogError('invalid-log-id', 'Gym log ID is required.');
+  const actor = await resolveCurrentActor(options.actor);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+  const reason =
+    typeof options.reason === 'string' && options.reason.trim()
+      ? options.reason.trim()
+      : 'Superadmin action';
+
   return runTransaction(db, async (transaction) => {
-    const snap = await transaction.get(doc(db, 'gymLogs', docId));
-    if (!snap.exists()) throw new Error('Gym log entry not found.');
+    const ref = doc(db, 'gymLogs', docId);
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw createGymLogError('log-not-found', 'Gym log entry not found.');
     const data = snap.data();
     const clientId = data.clientId || null;
     const date = data.date || null;
@@ -1548,17 +1915,31 @@ export const restoreGymLog = async (docId) => {
         docId
       );
       if (hasDuplicate) {
-        const error = new Error('This member already has an open check-in on this date.');
-        error.code = 'duplicate-open-check-in';
-        throw error;
+        throw createGymLogError('duplicate-open-check-in', 'This member already has an open check-in on this date.');
       }
     }
 
-    transaction.update(doc(db, 'gymLogs', docId), {
+    const auditRef = doc(collection(db, 'gymLogAuditLogs'));
+    transaction.update(ref, {
       status: 'active',
       voidedAt: null,
+      lastAuditId: auditRef.id,
       updatedAt: serverTimestamp(),
     });
+
+    transaction.set(
+      auditRef,
+      buildAuditPayload({
+        targetLogId: docId,
+        memberName: data.memberName,
+        logDate: date,
+        action: 'restore',
+        actor,
+        reason,
+        before: snapshotLogForAudit(data),
+        after: snapshotLogForAudit({ ...data, status: 'active' }),
+      })
+    );
 
     if (guardRef) {
       transaction.set(guardRef, { clientId, date, updatedAt: serverTimestamp() }, { merge: true });
@@ -1566,8 +1947,8 @@ export const restoreGymLog = async (docId) => {
   });
 };
 
-export const voidGymLogs = async ({ date = null } = {}) => {
-  const scopedDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+export const voidGymLogs = async ({ date = null, reason = 'Bulk void by superadmin' } = {}) => {
+  const scopedDate = typeof date === 'string' && GYM_DATE_RE.test(date) ? date : null;
   const snap = await getDocs(collection(db, 'gymLogs'));
   const docs = snap.docs.filter((entry) => {
     const data = entry.data();
@@ -1577,20 +1958,39 @@ export const voidGymLogs = async ({ date = null } = {}) => {
   });
   if (!docs.length) return 0;
 
-  let voidedCount = 0;
-  const voidedBy = auth.currentUser?.uid || null;
+  const actor = await resolveCurrentActor();
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+  const auditReason =
+    typeof reason === 'string' && reason.trim() ? reason.trim() : 'Bulk void by superadmin';
 
-  for (let i = 0; i < docs.length; i += 450) {
-    const chunk = docs.slice(i, i + 450);
+  let voidedCount = 0;
+  for (let i = 0; i < docs.length; i += 220) {
+    const chunk = docs.slice(i, i + 220);
     const batch = writeBatch(db);
 
     chunk.forEach((entry) => {
+      const data = entry.data();
+      const auditRef = doc(collection(db, 'gymLogAuditLogs'));
       batch.update(entry.ref, {
         status: 'void',
         voidedAt: serverTimestamp(),
-        ...(voidedBy ? { voidedBy } : {}),
+        voidedBy: actor.uid,
+        lastAuditId: auditRef.id,
         updatedAt: serverTimestamp(),
       });
+      batch.set(
+        auditRef,
+        buildAuditPayload({
+          targetLogId: entry.id,
+          memberName: data.memberName,
+          logDate: data.date || null,
+          action: 'bulk_void',
+          actor,
+          reason: auditReason,
+          before: snapshotLogForAudit(data),
+          after: snapshotLogForAudit({ ...data, status: 'void' }),
+        })
+      );
     });
 
     await batch.commit();
@@ -1601,10 +2001,306 @@ export const voidGymLogs = async ({ date = null } = {}) => {
 };
 
 export const getVoidableGymLogCount = async ({ date = null } = {}) => {
-  const scopedDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+  const scopedDate = typeof date === 'string' && GYM_DATE_RE.test(date) ? date : null;
   const snap = await getDocs(collection(db, 'gymLogs'));
   const rows = snap.docs
     .map((entry) => entry.data())
     .filter((entry) => !scopedDate || entry.date === scopedDate);
   return getVoidableGymLogs(rows).length;
+};
+
+// ─── Gym Log Change Requests & Audit Logs ───────────────
+export const createGymLogChangeRequest = async ({ log, action, proposed = {}, reason, actor: actorOverride } = {}) => {
+  if (!log?.id) throw createGymLogError('invalid-log-id', 'A target gym log is required.');
+  if (!['edit', 'void', 'restore'].includes(action)) {
+    throw createGymLogError('invalid-action', 'Change request action must be edit, void, or restore.');
+  }
+  const trimmedReason = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim() : '';
+  if (trimmedReason.length < 5 || trimmedReason.length > 300) {
+    throw createGymLogError('invalid-reason', 'Reason must be between 5 and 300 characters.');
+  }
+
+  const actor = await resolveCurrentActor(actorOverride);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+
+  const requestRef = await addDoc(collection(db, 'gymLogChangeRequests'), {
+    logId: log.id,
+    memberName: log.memberName || '',
+    logDate: log.date || null,
+    action,
+    status: 'pending',
+    reason: trimmedReason,
+    before: snapshotLogForAudit(log),
+    proposed: proposed && typeof proposed === 'object' ? proposed : {},
+    requestedByUid: actor.uid,
+    requestedByEmail: actor.email,
+    requestedByName: actor.displayName,
+    reviewedByUid: null,
+    reviewedByName: null,
+    reviewedByEmail: null,
+    reviewedAt: null,
+    reviewNote: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await createNotification({
+      type: 'gym_log_change_request',
+      title: 'Attendance Change Request',
+      message: `${actor.displayName || actor.email || 'An admin'} requested to ${action} ${log.memberName || 'an attendance log'}: ${trimmedReason}`,
+      recipientRole: 'super-admin',
+      metadata: {
+        requestId: requestRef.id,
+        logId: log.id,
+        action,
+        memberName: log.memberName || '',
+        date: log.date || null,
+      },
+    });
+  } catch {
+    // Best-effort notification; the request document is the source of truth.
+  }
+
+  return requestRef.id;
+};
+
+export const getGymLogChangeRequests = async () => {
+  const snap = await getDocs(collection(db, 'gymLogChangeRequests'));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return rows.sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
+};
+
+export const resolveGymLogChangeRequest = async (
+  requestId,
+  { decision, reviewNote = '', actor: actorOverride } = {}
+) => {
+  if (!requestId) throw createGymLogError('invalid-request-id', 'A request ID is required.');
+  const normalizedDecision = decision === 'approve' ? 'approve' : decision === 'reject' ? 'reject' : null;
+  if (!normalizedDecision) {
+    throw createGymLogError('invalid-decision', 'Decision must be approve or reject.');
+  }
+  const trimmedNote = typeof reviewNote === 'string' ? reviewNote.trim() : '';
+  if (normalizedDecision === 'reject' && trimmedNote.length < 3) {
+    throw createGymLogError('review-note-required', 'Enter a rejection note of at least 3 characters.');
+  }
+  if (trimmedNote.length > 300) {
+    throw createGymLogError('review-note-too-long', 'Review note must be 300 characters or fewer.');
+  }
+
+  const actor = await resolveCurrentActor(actorOverride);
+  if (!actor.uid) throw createGymLogError('unauthenticated', 'You must be signed in.');
+
+  const requestRef = doc(db, 'gymLogChangeRequests', requestId);
+
+  const result = await runTransaction(db, async (transaction) => {
+    const requestSnap = await transaction.get(requestRef);
+    if (!requestSnap.exists()) {
+      throw createGymLogError('request-not-found', 'Change request not found.');
+    }
+    const req = requestSnap.data();
+    if (req.status !== 'pending') {
+      throw createGymLogError('request-not-pending', 'This request has already been resolved.');
+    }
+
+    const reviewerFields = {
+      reviewedByUid: actor.uid,
+      reviewedByName: actor.displayName,
+      reviewedByEmail: actor.email,
+      reviewedAt: serverTimestamp(),
+      reviewNote: normalizedDecision === 'reject' ? trimmedNote : trimmedNote || null,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (normalizedDecision === 'reject') {
+      transaction.update(requestRef, {
+        ...reviewerFields,
+        status: 'rejected',
+      });
+      return { status: 'rejected', req };
+    }
+
+    const logRef = doc(db, 'gymLogs', req.logId);
+    const logSnap = await transaction.get(logRef);
+    if (!logSnap.exists()) throw createGymLogError('log-not-found', 'Target gym log no longer exists.');
+    const existingData = logSnap.data();
+
+    const guardDate = existingData.date || null;
+    const guardRef =
+      existingData.clientId && guardDate
+        ? doc(db, 'attendanceGuards', `${existingData.clientId}_${guardDate}`)
+        : null;
+    if (guardRef) {
+      await transaction.get(guardRef);
+    }
+
+    const auditRef = doc(collection(db, 'gymLogAuditLogs'));
+    let nextData = { ...existingData };
+
+    if (req.action === 'void') {
+      transaction.update(logRef, {
+        status: 'void',
+        voidedAt: serverTimestamp(),
+        voidedBy: actor.uid,
+        lastAuditId: auditRef.id,
+        updatedAt: serverTimestamp(),
+      });
+      nextData = { ...existingData, status: 'void' };
+    } else if (req.action === 'restore') {
+      if (existingData.clientId && guardDate && !existingData.timeOut) {
+        const existingSnap = await getDocs(
+          query(
+            collection(db, 'gymLogs'),
+            where('clientId', '==', existingData.clientId),
+            where('date', '==', guardDate)
+          )
+        );
+        const hasDuplicate = hasOpenGymCheckIn(
+          existingSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
+          req.logId
+        );
+        if (hasDuplicate) {
+          throw createGymLogError('duplicate-open-check-in', 'This member already has an open check-in on that date.');
+        }
+      }
+      transaction.update(logRef, {
+        status: 'active',
+        voidedAt: null,
+        lastAuditId: auditRef.id,
+        updatedAt: serverTimestamp(),
+      });
+      nextData = { ...existingData, status: 'active' };
+    } else {
+      const proposed = req.proposed && typeof req.proposed === 'object' ? req.proposed : {};
+      const nextSubscriptionType = normalizeGymSubscriptionType(
+        proposed.subscriptionType !== undefined ? proposed.subscriptionType : existingData.subscriptionType
+      );
+      const nextDate = proposed.date !== undefined && proposed.date ? proposed.date : existingData.date;
+      const nextTimeOut = proposed.timeOut !== undefined ? proposed.timeOut : existingData.timeOut;
+      const nextTimeIn = proposed.timeIn !== undefined ? proposed.timeIn : existingData.timeIn;
+      const override = proposed.membershipOverride ?? existingData.membershipOverride;
+      const overrideReason =
+        typeof proposed.membershipOverrideReason === 'string'
+          ? proposed.membershipOverrideReason.trim()
+          : typeof existingData.membershipOverrideReason === 'string'
+            ? existingData.membershipOverrideReason
+            : '';
+
+      const membershipSnap = existingData.clientId
+        ? await getDocs(
+            query(collection(db, 'membership'), where('clientId', '==', existingData.clientId))
+          )
+        : { docs: [] };
+      const eligibility = evaluateMembershipEligibility(
+        membershipSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
+        { subscriptionType: nextSubscriptionType, date: nextDate }
+      );
+      if (
+        !eligibility.eligible &&
+        nextSubscriptionType !== 'daily pass' &&
+        !hasValidMembershipOverride(override, overrideReason)
+      ) {
+        throw createGymLogError(
+          'membership-ineligible',
+          'This member does not have an active membership for the requested date.'
+        );
+      }
+
+      if (existingData.clientId && !nextTimeOut && existingData.status !== 'void') {
+        const duplicateSnap = await getDocs(
+          query(
+            collection(db, 'gymLogs'),
+            where('clientId', '==', existingData.clientId),
+            where('date', '==', nextDate)
+          )
+        );
+        const hasDuplicate = hasOpenGymCheckIn(
+          duplicateSnap.docs.map((entry) => ({ id: entry.id, ...entry.data() })),
+          req.logId
+        );
+        if (hasDuplicate) {
+          throw createGymLogError('duplicate-open-check-in', 'This member already has another open check-in for that date.');
+        }
+      }
+
+      const editFields = {
+        subscriptionType: nextSubscriptionType,
+        date: nextDate,
+        timeIn: nextTimeIn ?? null,
+        timeOut: nextTimeOut ?? null,
+        membershipEligibility: eligibility.reason,
+        membershipOverlap: eligibility.overlapping,
+        membershipOverride: !!override,
+        membershipOverrideReason: override ? overrideReason : '',
+        lastAuditId: auditRef.id,
+        updatedAt: serverTimestamp(),
+      };
+      transaction.update(logRef, editFields);
+      nextData = { ...existingData, ...editFields };
+    }
+
+    transaction.set(
+      auditRef,
+      buildAuditPayload({
+        targetLogId: req.logId,
+        memberName: existingData.memberName,
+        logDate: existingData.date || null,
+        action: 'request_approved',
+        actor,
+        reason: req.reason || '',
+        before: snapshotLogForAudit(existingData),
+        after: snapshotLogForAudit(nextData),
+        requestId,
+        requestedBy: req.requestedByUid || null,
+      })
+    );
+
+    if (guardRef) {
+      transaction.set(
+        guardRef,
+        { clientId: existingData.clientId, date: guardDate, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    }
+
+    transaction.update(requestRef, {
+      ...reviewerFields,
+      status: 'approved',
+    });
+
+    return { status: 'approved', req };
+  });
+
+  try {
+    const recipientUserId = result?.req?.requestedByUid || null;
+    if (recipientUserId) {
+      await createNotification({
+        type: 'gym_log_change_request_resolved',
+        title: 'Attendance Change Request Resolved',
+        message: `Your request to ${result.req.action} ${result.req.memberName || 'an attendance log'} was ${result.status}.${trimmedNote ? ` Note: ${trimmedNote}` : ''}`,
+        recipientUserId,
+        metadata: {
+          requestId,
+          logId: result.req.logId || null,
+          status: result.status,
+          reviewNote: trimmedNote || null,
+        },
+      });
+    }
+  } catch {
+    // Best-effort notification.
+  }
+
+  return result.status;
+};
+
+export const getGymLogAuditLogs = async (maxResults = 150) => {
+  const safeMax = Number.isFinite(maxResults) && maxResults > 0 ? Math.floor(maxResults) : 150;
+  const q = query(
+    collection(db, 'gymLogAuditLogs'),
+    orderBy('createdAt', 'desc'),
+    limit(safeMax)
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 };

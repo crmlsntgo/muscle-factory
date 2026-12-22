@@ -29,7 +29,10 @@ import {
   getClient,
   getClients,
   getFoodLogs,
+  getGymLogAuditLogs,
+  getGymLogChangeRequests,
   getGymLogs,
+  getManilaTodayStr,
   getMemberships,
   getNutritionLogs,
   getProgressEntries,
@@ -122,7 +125,7 @@ function StatCard({ icon, label, value, sub, prominent = false, helpTerm = null 
 }
 
 export default function DashboardPage() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isSuperAdmin } = useAuth();
   const { theme } = useTheme();
   const { activeUserId, activeUserData } = useActiveUser();
   const { setAllInputs } = useCalculations({ persist: false, cacheKey: null });
@@ -156,10 +159,18 @@ export default function DashboardPage() {
     overdueClients: [],
     trackedClients: 0,
   });
+  const [ownerWatch, setOwnerWatch] = useState({ requests: [], audit: [], loaded: false });
 
   const currentUserId = activeUserId || user?.uid;
   const isClientView = Boolean(activeUserId && activeUserId !== user?.uid);
   const localToday = getLocalTodayYmd();
+  const manilaToday = getManilaTodayStr();
+  const pendingRequestCount = ownerWatch.requests.filter((req) => req.status === 'pending').length;
+  const managerEditsToday = ownerWatch.audit.filter(
+    (entry) =>
+      (entry.action === 'edit_today' || entry.action === 'create_override') &&
+      entry.logDate === manilaToday
+  ).length;
   const welcomeStorageKey = user?.uid ? `mf_welcome_dismissed_${user.uid}` : null;
 
   useEffect(() => {
@@ -315,6 +326,23 @@ export default function DashboardPage() {
           getClients(user.uid),
           getMemberships(),
         ]);
+
+        let watchRequests = [];
+        let watchAudit = [];
+        if (isSuperAdmin) {
+          const [requestsResult, auditResult] = await Promise.allSettled([
+            getGymLogChangeRequests(),
+            getGymLogAuditLogs(50),
+          ]);
+          watchRequests =
+            requestsResult.status === 'fulfilled' && Array.isArray(requestsResult.value)
+              ? requestsResult.value
+              : [];
+          watchAudit =
+            auditResult.status === 'fulfilled' && Array.isArray(auditResult.value)
+              ? auditResult.value
+              : [];
+        }
         const {
           noShowWindowDays,
           adherenceWindowDays,
@@ -421,7 +449,7 @@ export default function DashboardPage() {
         if (!cancelled) {
           setQuickStats({
             loading: false,
-            pendingApprovals: rows.filter((row) => !row.approved).length,
+            pendingApprovals: rows.filter((row) => row.status !== 'void' && !row.approved).length,
             expiringMemberships,
             weeklyVisits: weeklyRows.length,
             weeklyApproved: weeklyRows.filter((row) => !!row.approved).length,
@@ -434,6 +462,7 @@ export default function DashboardPage() {
             overdueClients,
             trackedClients: clients.length,
           });
+          setOwnerWatch({ requests: watchRequests, audit: watchAudit, loaded: true });
         }
       } catch {
         console.error('Dashboard quick actions metrics error');
@@ -448,7 +477,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, user?.uid]);
+  }, [isAdmin, user?.uid, isSuperAdmin]);
 
   const location = useLocation();
 
@@ -882,11 +911,51 @@ export default function DashboardPage() {
                     >
                       Review clients
                       <ArrowRight className="h-3 w-3" />
-                    </Link>
+                     </Link>
                   </div>
                 </div>
               </>
             )}
+            {isSuperAdmin ? (
+              <div className="mt-5 rounded-xl border border-border-subtle bg-surface p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <p className="text-sm font-semibold text-text-primary">Owner Watchlist</p>
+                  <p className="text-xs text-text-muted tabular-nums">
+                    {ownerWatch.loaded ? 'Synced from attendance' : 'Syncing…'}
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Link
+                    to="/gym-logs?tab=requests"
+                    className={`group rounded-xl border p-4 transition-colors ${
+                      pendingRequestCount > 0
+                        ? 'border-amber-500/40 bg-[rgba(245,158,11,0.08)] hover:border-amber-500'
+                        : 'border-border-subtle bg-surface-muted/40 hover:border-border-default'
+                    }`}
+                  >
+                    <p className="text-[11px] uppercase tracking-wide font-semibold text-text-muted">
+                      Pending Change Requests
+                    </p>
+                    <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">
+                      {pendingRequestCount}
+                    </p>
+                    <p className="mt-1 text-xs text-text-secondary">Awaiting owner review</p>
+                  </Link>
+                  <Link
+                    to="/gym-logs?tab=audit"
+                    className="group rounded-xl border border-border-subtle bg-surface-muted/40 p-4 transition-colors hover:border-border-default"
+                  >
+                    <p className="text-[11px] uppercase tracking-wide font-semibold text-text-muted">
+                      Manager Edits &amp; Overrides Today
+                    </p>
+                    <p className="mt-1 text-2xl font-black tabular-nums text-text-primary">
+                      {managerEditsToday}
+                    </p>
+                    <p className="mt-1 text-xs text-text-secondary">Audited manager actions today</p>
+                  </Link>
+                </div>
+              </div>
+            ) : null}
           </section>
         </Motion.div>
       )}

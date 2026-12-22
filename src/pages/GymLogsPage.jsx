@@ -34,12 +34,20 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  checkOutGymLog,
   createGymLog,
+  createGymLogChangeRequest,
   getClients,
+  getGymLogAuditLogs,
+  getGymLogChangeRequests,
   getGymLogs,
+  getManilaTodayStr,
   getMemberships,
+  resolveGymLogChangeRequest,
   restoreGymLog,
+  setGymLogApproval,
   updateGymLog,
   voidGymLog,
 } from '../services/firestoreService';
@@ -47,6 +55,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/useTheme';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import DatePicker from '../components/ui/DatePicker';
+import ChangeRequestModal from '../components/Attendance/ChangeRequestModal';
+import OwnerAuditPanel from '../components/Attendance/OwnerAuditPanel';
 import { useLockdown } from '../context/useLockdown';
 import {
   evaluateMembershipEligibility,
@@ -70,6 +80,18 @@ const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MANAGER_PIN_MAX_ATTEMPTS = 5;
 const MANAGER_PIN_COOLDOWN_MS = 30000;
 const MANAGER_PIN_STORAGE_KEY = 'mf_manager_approval_pin_guard';
+const SUPERADMIN_DEFAULT_REASON = 'Superadmin action';
+
+const GYM_LOG_ERROR_TOASTS = {
+  'audit-reason-required': 'A reason of at least 5 characters is required to edit attendance today.',
+  'cash-downgrade-blocked':
+    'Changing a Daily Pass into a Monthly Subscription is not allowed directly. Submit a change request instead.',
+  'timeout-clear-blocked': 'An existing time-out cannot be cleared.',
+  'review-note-required': 'Enter a rejection note of at least 3 characters.',
+  'permission-denied': 'You do not have permission to perform this action.',
+};
+
+const gymLogErrorToast = (err, fallback) => GYM_LOG_ERROR_TOASTS[err?.code] || fallback;
 
 const initialManagerModalState = {
   open: false,
@@ -127,14 +149,6 @@ const getCurrentTimeStr = () => {
   return `${hours}:${minutes}`;
 };
 
-const getLocalTodayStr = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
 const parseLocalDate = (dateStr) => {
   if (typeof dateStr !== 'string' || !DATE_RE.test(dateStr)) return null;
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -145,7 +159,7 @@ const parseLocalDate = (dateStr) => {
 
 const shiftLocalDateStr = (dateStr, deltaDays) => {
   const parsed = parseLocalDate(dateStr);
-  if (!parsed) return getLocalTodayStr();
+  if (!parsed) return getManilaTodayStr();
   const shifted = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate() + deltaDays);
   const y = shifted.getFullYear();
   const m = String(shifted.getMonth() + 1).padStart(2, '0');
@@ -252,7 +266,7 @@ const buildInitialForm = () => ({
   clientId: '',
   memberName: '',
   subscriptionType: 'daily pass',
-  date: getLocalTodayStr(),
+  date: getManilaTodayStr(),
   timeIn: '',
   timeOut: '',
   membershipOverride: false,
@@ -288,11 +302,12 @@ function useModalBehavior(isOpen, onClose, disabled = false) {
 }
 
 export default function GymLogsPage() {
-  const { user } = useAuth();
+  const { user, isAdmin, isSuperAdmin } = useAuth();
   const { theme } = useTheme();
   const { lockdownActive, verifyLockdownPin } = useLockdown();
   const shouldReduce = useReducedMotion();
   const isDark = theme === 'dark';
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [clients, setClients] = useState([]);
   const [memberships, setMemberships] = useState([]);
@@ -306,6 +321,18 @@ export default function GymLogsPage() {
   const [checkingOutId, setCheckingOutId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [restoringId, setRestoringId] = useState(null);
+
+  const [changeRequests, setChangeRequests] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [resolvingId, setResolvingId] = useState(null);
+  const [changeRequestModal, setChangeRequestModal] = useState({
+    open: false,
+    log: null,
+    action: 'edit',
+    proposed: {},
+  });
+  const [reasonModal, setReasonModal] = useState({ open: false, logId: null, payload: null });
+  const [submittingRequest, setSubmittingRequest] = useState(false);
 
   const [deleteModal, setDeleteModal] = useState({ open: false, logId: null, memberName: '' });
   const [overrideModal, setOverrideModal] = useState({
@@ -330,8 +357,8 @@ export default function GymLogsPage() {
       return '24h';
     }
   });
-  const [todayDateStr, setTodayDateStr] = useState(() => getLocalTodayStr());
-  const [selectedDate, setSelectedDate] = useState(() => getLocalTodayStr());
+  const [todayDateStr, setTodayDateStr] = useState(() => getManilaTodayStr());
+  const [selectedDate, setSelectedDate] = useState(() => getManilaTodayStr());
   const [searchTerm, setSearchTerm] = useState('');
   const [subscriptionFilter, setSubscriptionFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('active');
@@ -369,7 +396,7 @@ export default function GymLogsPage() {
 
   useEffect(() => {
     const syncDayRollover = () => {
-      const currentToday = getLocalTodayStr();
+      const currentToday = getManilaTodayStr();
       if (currentToday === todayRef.current) return;
       const prevToday = todayRef.current;
       todayRef.current = currentToday;
@@ -430,6 +457,35 @@ export default function GymLogsPage() {
     }
   }, []);
 
+  const fetchChangeRequests = useCallback(async () => {
+    try {
+      const rows = await getGymLogChangeRequests();
+      if (!mountedRef.current) return;
+      setChangeRequests(rows);
+    } catch {
+      console.error('Failed to load change requests');
+      if (mountedRef.current) toast.error('Failed to load change requests');
+    }
+  }, []);
+
+  const fetchAuditLogs = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    try {
+      const rows = await getGymLogAuditLogs(150);
+      if (!mountedRef.current) return;
+      setAuditLogs(rows);
+    } catch {
+      console.error('Failed to load audit logs');
+      if (mountedRef.current) toast.error('Failed to load audit logs');
+    }
+  }, [isSuperAdmin]);
+
+  const refreshAll = useCallback(async () => {
+    await fetchLogs({ silent: true });
+    await fetchChangeRequests();
+    await fetchAuditLogs();
+  }, [fetchLogs, fetchChangeRequests, fetchAuditLogs]);
+
   useEffect(() => {
     if (!user?.uid) {
       setLoading(false);
@@ -440,15 +496,19 @@ export default function GymLogsPage() {
     const loadAll = async () => {
       setLoading(true);
       try {
-        const [rows, clientsData, membershipsData] = await Promise.all([
+        const [rows, clientsData, membershipsData, requestsData, auditData] = await Promise.all([
           getGymLogs(),
           getClients(user.uid),
           getMemberships(),
+          getGymLogChangeRequests(),
+          isSuperAdmin ? getGymLogAuditLogs(150) : Promise.resolve([]),
         ]);
         if (cancelled || !mountedRef.current) return;
         setLogs(rows);
         setClients(clientsData);
         setMemberships(membershipsData);
+        setChangeRequests(requestsData);
+        setAuditLogs(auditData);
       } catch {
         console.error('Failed to load clients or memberships');
         if (!cancelled && mountedRef.current) {
@@ -465,7 +525,7 @@ export default function GymLogsPage() {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid]);
+  }, [user?.uid, isSuperAdmin]);
 
   useEffect(() => {
     if (!lockdownActive) return;
@@ -635,21 +695,24 @@ export default function GymLogsPage() {
 
   const handleQuickCheckOut = async (logToClose) => {
     if (!logToClose?.id || checkingOutId) return;
+    if (logToClose.timeOut || logToClose.status === 'void') return;
     const nowTime = getCurrentTimeStr();
     setCheckingOutId(logToClose.id);
     try {
-      await updateGymLog(logToClose.id, { timeOut: nowTime });
+      await checkOutGymLog(logToClose.id, nowTime);
       setLogs((prev) =>
         prev.map((row) => (row.id === logToClose.id ? { ...row, timeOut: nowTime } : row))
       );
       toast.success(`Checked out ${formatOwnerDisplayName(logToClose.memberName)} at ${nowTime}`);
-    } catch {
+    } catch (err) {
       console.error('Failed to update check-out time');
-      toast.error('Failed to update check-out time');
+      toast.error(gymLogErrorToast(err, 'Failed to update check-out time'));
     } finally {
       setCheckingOutId(null);
     }
   };
+
+  const canQuickCheckOut = (logRow) => !logRow.timeOut && logRow.status !== 'void';
 
   const isWalkInDailyPass = form.subscriptionType === 'daily pass' && dailyPassMode === 'walkin';
 
@@ -739,7 +802,7 @@ export default function GymLogsPage() {
         'client-not-found': 'The selected member no longer exists.',
         'missing-member-name': 'Enter a walk-in guest name before recording attendance.',
       };
-      toast.error(knownMessages[err?.code] || 'Failed to record check-in');
+      toast.error(knownMessages[err?.code] || gymLogErrorToast(err, 'Failed to record check-in'));
     } finally {
       setSaving(false);
     }
@@ -749,14 +812,18 @@ export default function GymLogsPage() {
     if (approvingId || bulkApproving) return;
     setApprovingId(log.id);
     try {
-      await updateGymLog(log.id, { approved: !log.approved });
+      const nextApproved = !log.approved;
+      const options = isSuperAdmin
+        ? { isSuperAdmin: true, reason: SUPERADMIN_DEFAULT_REASON }
+        : { isSuperAdmin: false };
+      await setGymLogApproval(log.id, nextApproved, options);
       setLogs((prev) =>
-        prev.map((row) => (row.id === log.id ? { ...row, approved: !row.approved } : row))
+        prev.map((row) => (row.id === log.id ? { ...row, approved: nextApproved } : row))
       );
       toast.success(!log.approved ? 'Log entry approved' : 'Approval removed');
-    } catch {
+    } catch (err) {
       console.error('Failed to update approval status');
-      toast.error('Failed to update approval status');
+      toast.error(gymLogErrorToast(err, 'Failed to update approval status'));
     } finally {
       setApprovingId(null);
     }
@@ -765,6 +832,7 @@ export default function GymLogsPage() {
   const handleApprovalToggle = (log) => {
     if (approvingId || bulkApproving) return;
     if (!log?.id) return;
+    if (!isSuperAdmin && log.date !== todayDateStr) return;
 
     if (lockdownActive) {
       setPinNowMs(Date.now());
@@ -781,6 +849,8 @@ export default function GymLogsPage() {
 
     performApprovalToggle(log);
   };
+
+  const isApprovalLocked = (logRow) => !isSuperAdmin && logRow.date !== todayDateStr;
 
   const handleManagerPinChange = (value) => {
     const digits = String(value || '').replace(/\D/g, '').slice(0, 6);
@@ -860,6 +930,10 @@ export default function GymLogsPage() {
   };
 
   const handleDeleteClick = (log) => {
+    if (!isSuperAdmin) {
+      openChangeRequestModal(log, 'void');
+      return;
+    }
     setDeleteModal({
       open: true,
       logId: log.id,
@@ -878,7 +952,7 @@ export default function GymLogsPage() {
     const logId = deleteModal.logId;
     setDeletingId(logId);
     try {
-      await voidGymLog(logId);
+      await voidGymLog(logId, { isSuperAdmin: true, reason: SUPERADMIN_DEFAULT_REASON });
       setLogs((prev) =>
         prev.map((row) =>
           row.id === logId ? { ...row, status: 'void', voidedAt: new Date().toISOString() } : row
@@ -891,9 +965,9 @@ export default function GymLogsPage() {
 
       setDeleteModal({ open: false, logId: null, memberName: '' });
       toast.success('Log entry voided');
-    } catch {
+    } catch (err) {
       console.error('Failed to void gym log');
-      toast.error('Failed to void gym log');
+      toast.error(gymLogErrorToast(err, 'Failed to void gym log'));
     } finally {
       setDeletingId(null);
     }
@@ -901,9 +975,13 @@ export default function GymLogsPage() {
 
   const handleRestoreLog = async (log) => {
     if (!log?.id || restoringId) return;
+    if (!isSuperAdmin) {
+      openChangeRequestModal(log, 'restore');
+      return;
+    }
     setRestoringId(log.id);
     try {
-      await restoreGymLog(log.id);
+      await restoreGymLog(log.id, { isSuperAdmin: true, reason: SUPERADMIN_DEFAULT_REASON });
       setLogs((prev) =>
         prev.map((row) =>
           row.id === log.id ? { ...row, status: 'active', voidedAt: null } : row
@@ -915,7 +993,7 @@ export default function GymLogsPage() {
       toast.error(
         err?.code === 'duplicate-open-check-in'
           ? 'Cannot restore: this member already has an open check-in on that date.'
-          : 'Failed to restore gym log'
+          : gymLogErrorToast(err, 'Failed to restore gym log')
       );
     } finally {
       setRestoringId(null);
@@ -927,7 +1005,7 @@ export default function GymLogsPage() {
     setEditForm({
       memberName: log.memberName || '',
       subscriptionType: log.subscriptionType || 'daily pass',
-      date: log.date || getLocalTodayStr(),
+      date: log.date || getManilaTodayStr(),
       timeIn: log.timeIn || '',
       timeOut: log.timeOut || '',
       membershipOverride: !!log.membershipOverride,
@@ -941,6 +1019,28 @@ export default function GymLogsPage() {
     setEditForm((prev) => ({ ...prev, [key]: nextVal }));
   };
 
+  const handleEditSubscriptionChange = (e, log) => {
+    const next = e.target.value;
+    if (
+      !isSuperAdmin &&
+      log &&
+      isDailyPass(log.subscriptionType) &&
+      next === 'monthly subscription'
+    ) {
+      openChangeRequestModal(log, 'edit', { subscriptionType: 'monthly subscription' });
+      return;
+    }
+    handleEditChange('subscriptionType', next);
+  };
+
+  const openChangeRequestModal = (log, action, proposed = {}) => {
+    setChangeRequestModal({ open: true, log, action, proposed });
+  };
+
+  const closeChangeRequestModal = () => {
+    setChangeRequestModal({ open: false, log: null, action: 'edit', proposed: {} });
+  };
+
   const handleEditCancel = () => {
     if (updating) return;
     setEditingId(null);
@@ -948,6 +1048,7 @@ export default function GymLogsPage() {
 
   const handleEditSave = async (logId) => {
     if (updating) return;
+    const editingRow = logs.find((row) => row.id === logId) || null;
 
     const cleanedOverrideReason = editForm.membershipOverrideReason.replace(/\s+/g, ' ').trim();
     const payload = {
@@ -962,6 +1063,20 @@ export default function GymLogsPage() {
     if (!payload.subscriptionType) return toast.error('Membership category is required');
     if (!parseLocalDate(payload.date)) return toast.error('Valid date is required');
 
+    if (!isSuperAdmin) {
+      if (editingRow?.timeOut && !payload.timeOut) {
+        return toast.error(GYM_LOG_ERROR_TOASTS['timeout-clear-blocked']);
+      }
+      const currentSub = String(editingRow?.subscriptionType || '').toLowerCase();
+      const nextSub = String(payload.subscriptionType || '').toLowerCase();
+      if (currentSub === 'daily pass' && nextSub === 'monthly subscription') {
+        return toast.error(GYM_LOG_ERROR_TOASTS['cash-downgrade-blocked']);
+      }
+      if (payload.date !== editingRow?.date) {
+        return toast.error('Date changes require a change request.');
+      }
+    }
+
     if (payload.subscriptionType === 'monthly subscription' && !editEligibility?.eligible) {
       if (!payload.membershipOverride || !cleanedOverrideReason) {
         return toast.error('No active monthly membership on that date. Authorize an override with a reason.');
@@ -972,9 +1087,14 @@ export default function GymLogsPage() {
       return toast.error('Enter a reason for the membership override');
     }
 
+    if (!isSuperAdmin) {
+      setReasonModal({ open: true, logId, payload });
+      return;
+    }
+
     setUpdating(true);
     try {
-      await updateGymLog(logId, payload);
+      await updateGymLog(logId, payload, { isSuperAdmin: true, reason: SUPERADMIN_DEFAULT_REASON });
       setLogs((prev) => prev.map((row) => (row.id === logId ? { ...row, ...payload } : row)));
       toast.success('Log entry updated');
       setEditingId(null);
@@ -986,9 +1106,75 @@ export default function GymLogsPage() {
         'immutable-attendance-member': 'Attendance member name cannot be changed after check-in.',
         'immutable-attendance-client': 'Attendance member cannot be changed after check-in.',
       };
-      toast.error(knownMessages[err?.code] || 'Failed to update gym log');
+      toast.error(knownMessages[err?.code] || gymLogErrorToast(err, 'Failed to update gym log'));
     } finally {
       setUpdating(false);
+    }
+  };
+
+  const handleReasonSubmit = async (reasonText) => {
+    const { logId, payload } = reasonModal;
+    if (!logId || !payload || updating) return;
+    if (editingId !== logId) {
+      setReasonModal({ open: false, logId: null, payload: null });
+      return;
+    }
+    setReasonModal({ open: false, logId: null, payload: null });
+    setUpdating(true);
+    try {
+      await updateGymLog(logId, payload, { reason: reasonText, isSuperAdmin: false });
+      setLogs((prev) => prev.map((row) => (row.id === logId ? { ...row, ...payload } : row)));
+      toast.success('Log entry updated');
+      setEditingId(null);
+    } catch (err) {
+      console.error('Failed to update gym log');
+      const knownMessages = {
+        'membership-ineligible': 'No active monthly membership on that date. Authorize an override with a reason.',
+        'duplicate-open-check-in': 'This member already has another open check-in for that date.',
+        'immutable-attendance-member': 'Attendance member name cannot be changed after check-in.',
+        'immutable-attendance-client': 'Attendance member cannot be changed after check-in.',
+      };
+      toast.error(knownMessages[err?.code] || gymLogErrorToast(err, 'Failed to update gym log'));
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSubmitChangeRequest = async (data) => {
+    const target = changeRequestModal.log;
+    if (!target?.id || submittingRequest) return;
+    setSubmittingRequest(true);
+    try {
+      await createGymLogChangeRequest({
+        log: target,
+        action: data.action,
+        proposed: data.proposed || {},
+        reason: data.reason,
+      });
+      toast.success('Change request submitted — the owner will review it.');
+      closeChangeRequestModal();
+      await fetchChangeRequests();
+    } catch (err) {
+      console.error('Failed to submit change request');
+      toast.error(gymLogErrorToast(err, 'Failed to submit change request'));
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  const handleResolveRequest = async (requestId, { decision, reviewNote }) => {
+    setResolvingId(requestId);
+    try {
+      await resolveGymLogChangeRequest(requestId, { decision, reviewNote });
+      toast.success(
+        decision === 'approve' ? 'Change request approved and applied.' : 'Change request rejected.'
+      );
+      await refreshAll();
+    } catch (err) {
+      console.error('Failed to resolve change request');
+      toast.error(gymLogErrorToast(err, 'Failed to resolve change request'));
+    } finally {
+      setResolvingId(null);
     }
   };
 
@@ -1013,6 +1199,34 @@ export default function GymLogsPage() {
   };
 
   const isViewingToday = selectedDate === todayDateStr;
+
+  const rawTab = searchParams.get('tab');
+  const activeTab = useMemo(() => {
+    if (rawTab === 'requests') return 'requests';
+    if (rawTab === 'audit' && isSuperAdmin) return 'audit';
+    return 'attendance';
+  }, [rawTab, isSuperAdmin]);
+
+  const pendingRequestCount = useMemo(() => {
+    const pending = changeRequests.filter((req) => req.status === 'pending');
+    if (isSuperAdmin) return pending.length;
+    return pending.filter((req) => req.requestedByUid === user?.uid).length;
+  }, [changeRequests, isSuperAdmin, user?.uid]);
+
+  const myRequests = useMemo(() => {
+    if (!user?.uid) return changeRequests;
+    return changeRequests.filter((req) => req.requestedByUid === user?.uid);
+  }, [changeRequests, user?.uid]);
+
+  const pendingRequestByLogId = useMemo(() => {
+    const map = new Map();
+    changeRequests.forEach((req) => {
+      if (req.status === 'pending' && req.logId) map.set(req.logId, req);
+    });
+    return map;
+  }, [changeRequests]);
+
+  const hasPendingRequest = (logId) => pendingRequestByLogId.has(logId);
 
   const logsForSelectedDate = useMemo(
     () => logs.filter((l) => l.date === selectedDate),
@@ -1100,8 +1314,12 @@ export default function GymLogsPage() {
   }, [logsForSelectedDate, searchTerm, subscriptionFilter, statusFilter]);
 
   const visiblePendingLogs = useMemo(
-    () => filteredLogs.filter((log) => log.status !== 'void' && !log.approved),
-    [filteredLogs]
+    () =>
+      filteredLogs.filter(
+        (log) =>
+          log.status !== 'void' && !log.approved && (isSuperAdmin || log.date === todayDateStr)
+      ),
+    [filteredLogs, isSuperAdmin, todayDateStr]
   );
 
   const handleBulkApproveVisible = async () => {
@@ -1109,7 +1327,15 @@ export default function GymLogsPage() {
     setBulkApproving(true);
     try {
       const results = await Promise.allSettled(
-        visiblePendingLogs.map((log) => updateGymLog(log.id, { approved: true }))
+        visiblePendingLogs.map((log) =>
+          setGymLogApproval(
+            log.id,
+            true,
+            isSuperAdmin
+              ? { isSuperAdmin: true, reason: SUPERADMIN_DEFAULT_REASON }
+              : { isSuperAdmin: false }
+          )
+        )
       );
       const succeededIds = new Set();
       let failCount = 0;
@@ -1134,9 +1360,9 @@ export default function GymLogsPage() {
       } else {
         toast.error('Failed to update approval status');
       }
-    } catch {
+    } catch (err) {
       console.error('Failed to update approval status');
-      toast.error('Failed to update approval status');
+      toast.error(gymLogErrorToast(err, 'Failed to update approval status'));
     } finally {
       setBulkApproving(false);
     }
@@ -1348,6 +1574,11 @@ export default function GymLogsPage() {
             <p className="mt-1 text-sm text-text-secondary">
               Log walk-in daily passes, verify monthly check-ins, approve logs, and export owner reports.
             </p>
+            {isAdmin && !isSuperAdmin ? (
+              <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.1)] px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-600">
+                Manager Mode · Past dates locked
+              </span>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1402,7 +1633,7 @@ export default function GymLogsPage() {
 
             <button
               type="button"
-              onClick={() => fetchLogs({ silent: true })}
+              onClick={refreshAll}
               disabled={isRefreshing || loading}
               aria-label="Refresh attendance logs"
               title="Refresh attendance logs"
@@ -1425,8 +1656,81 @@ export default function GymLogsPage() {
         </div>
       </Motion.div>
 
+      {/* Role Tab Strip */}
+      <Motion.div {...fadeIn(0.02)}>
+        <div className="inline-flex flex-wrap rounded-xl border border-border-subtle bg-surface-muted p-1">
+          <button
+            type="button"
+            aria-pressed={activeTab === 'attendance'}
+            onClick={() => setSearchParams({ tab: 'attendance' }, { replace: true })}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'attendance' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            Attendance
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeTab === 'requests'}
+            onClick={() => setSearchParams({ tab: 'requests' }, { replace: true })}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'requests'
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            {isSuperAdmin ? 'Change Requests' : 'My Requests'}
+            <span
+              className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                activeTab === 'requests'
+                  ? 'bg-white text-red-600'
+                  : pendingRequestCount > 0
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-surface-muted text-text-muted border border-border-subtle'
+              }`}
+            >
+              {pendingRequestCount}
+            </span>
+          </button>
+          {isSuperAdmin ? (
+            <button
+              type="button"
+              aria-pressed={activeTab === 'audit'}
+              onClick={() => setSearchParams({ tab: 'audit' }, { replace: true })}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'audit' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Audit Log
+            </button>
+          ) : null}
+        </div>
+      </Motion.div>
+
+      {activeTab !== 'attendance' ? (
+        <Motion.div {...fadeIn(0.04)}>
+          <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
+            <OwnerAuditPanel
+              view={activeTab === 'audit' ? 'audit' : 'requests'}
+              requests={isSuperAdmin ? changeRequests : myRequests}
+              auditLogs={auditLogs}
+              logs={logs}
+              isSuperAdmin={isSuperAdmin}
+              timeFormat={timeFormat}
+              onResolve={handleResolveRequest}
+              resolvingId={resolvingId}
+              emptyRequestsLabel={
+                isSuperAdmin
+                  ? 'No change requests yet.'
+                  : 'You have not filed any change requests yet.'
+              }
+            />
+          </section>
+        </Motion.div>
+      ) : null}
+
       {/* KPI Strip */}
-      <Motion.div {...fadeIn(0.04)}>
+      <Motion.div {...fadeIn(0.04)} className={activeTab !== 'attendance' ? 'hidden' : ''}>
         <div
           className={`grid grid-cols-1 gap-4 ${
             lockdownActive ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4'
@@ -1513,7 +1817,7 @@ export default function GymLogsPage() {
       </Motion.div>
 
       {/* Dual-Mode Check-In Card */}
-      <Motion.div {...fadeIn(0.08)}>
+      <Motion.div {...fadeIn(0.08)} className={activeTab !== 'attendance' ? 'hidden' : ''}>
         <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3.5">
             <div className="flex items-center gap-2">
@@ -1921,7 +2225,7 @@ export default function GymLogsPage() {
       </Motion.div>
 
       {/* Attendance Log Card */}
-      <Motion.div {...fadeIn(0.12)}>
+      <Motion.div {...fadeIn(0.12)} className={activeTab !== 'attendance' ? 'hidden' : ''}>
         <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
           {/* Toolbar Row 1: Status Tabs + Date Context Pill */}
           <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -2176,7 +2480,12 @@ export default function GymLogsPage() {
                               <label className="text-[11px] font-semibold text-text-muted">Category</label>
                               <select
                                 value={editForm.subscriptionType}
-                                onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
+                                onChange={(e) => handleEditSubscriptionChange(e, log)}
+                                title={
+                                  !isSuperAdmin && isDailyPass(log.subscriptionType)
+                                    ? 'Daily Pass to Monthly requires a change request.'
+                                    : undefined
+                                }
                                 className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
                               >
                                 {SUBSCRIPTION_OPTIONS.map((opt) => (
@@ -2191,7 +2500,10 @@ export default function GymLogsPage() {
                               <input
                                 type="date"
                                 value={editForm.date}
+                                max={todayDateStr}
+                                disabled={!isSuperAdmin}
                                 onChange={(e) => handleEditChange('date', e.target.value)}
+                                title={!isSuperAdmin ? 'Date changes require a change request.' : undefined}
                                 className="w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
                               />
                             </div>
@@ -2226,41 +2538,43 @@ export default function GymLogsPage() {
                             </div>
                           </div>
 
-                          <div>
-                            {!editForm.membershipOverride ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOverrideModal({ open: true, reason: '', error: '', context: 'edit' })
-                                }
-                                className="rounded-lg border border-amber-500/40 bg-[rgba(245,158,11,0.1)] px-2.5 py-1 text-xs font-semibold text-amber-500"
-                              >
-                                Authorize Override
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleEditChange('membershipOverride', false);
-                                  handleEditChange('membershipOverrideReason', '');
-                                }}
-                                className="rounded-lg border border-red-500/35 px-2.5 py-1 text-xs font-semibold text-red-500"
-                              >
-                                Remove Override
-                              </button>
-                            )}
-                            {editForm.membershipOverride && (
-                              <input
-                                type="text"
-                                maxLength={200}
-                                value={editForm.membershipOverrideReason}
-                                onChange={(e) => handleEditChange('membershipOverrideReason', e.target.value)}
-                                placeholder="Override reason *"
-                                className="mt-1.5 w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
-                                required
-                              />
-                            )}
-                          </div>
+                          {isSuperAdmin ? (
+                            <div>
+                              {!editForm.membershipOverride ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOverrideModal({ open: true, reason: '', error: '', context: 'edit' })
+                                  }
+                                  className="rounded-lg border border-amber-500/40 bg-[rgba(245,158,11,0.1)] px-2.5 py-1 text-xs font-semibold text-amber-500"
+                                >
+                                  Authorize Override
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleEditChange('membershipOverride', false);
+                                    handleEditChange('membershipOverrideReason', '');
+                                  }}
+                                  className="rounded-lg border border-red-500/35 px-2.5 py-1 text-xs font-semibold text-red-500"
+                                >
+                                  Remove Override
+                                </button>
+                              )}
+                              {editForm.membershipOverride && (
+                                <input
+                                  type="text"
+                                  maxLength={200}
+                                  value={editForm.membershipOverrideReason}
+                                  onChange={(e) => handleEditChange('membershipOverrideReason', e.target.value)}
+                                  placeholder="Override reason *"
+                                  className="mt-1.5 w-full rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs text-text-primary"
+                                  required
+                                />
+                              )}
+                            </div>
+                          ) : null}
 
                           <div className="flex gap-2 pt-1">
                             <button
@@ -2309,7 +2623,14 @@ export default function GymLogsPage() {
                                 </div>
                               </div>
                             </div>
-                            <div className="shrink-0">{statusBadge(isVoid, isOpen)}</div>
+                            <div className="shrink-0 flex items-center gap-1.5">
+                              {hasPendingRequest(log.id) ? (
+                                <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.1)] px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 whitespace-nowrap">
+                                  Request Pending
+                                </span>
+                              ) : null}
+                              {statusBadge(isVoid, isOpen)}
+                            </div>
                           </div>
 
                           <div className="mt-3 flex items-center justify-between text-xs py-2 px-3 rounded-xl bg-surface border border-border-subtle tabular-nums">
@@ -2319,7 +2640,7 @@ export default function GymLogsPage() {
                               {duration && <span className="text-text-muted">({duration})</span>}
                             </div>
 
-                            {isOpen && !lockdownActive && (
+                            {canQuickCheckOut(log) && !lockdownActive && (
                               <button
                                 type="button"
                                 disabled={checkingOutId === log.id}
@@ -2343,7 +2664,8 @@ export default function GymLogsPage() {
                                 type="checkbox"
                                 aria-label={`Approve check-in for ${log.memberName}`}
                                 checked={!!log.approved}
-                                disabled={isVoid || approvingId === log.id || bulkApproving}
+                                disabled={isVoid || approvingId === log.id || bulkApproving || isApprovalLocked(log)}
+                                title={isApprovalLocked(log) ? 'Past dates are locked. Submit a change request to modify.' : undefined}
                                 onChange={() => handleApprovalToggle(log)}
                                 className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent"
                               />
@@ -2351,36 +2673,48 @@ export default function GymLogsPage() {
                             </label>
 
                             {!lockdownActive && (
-                              isVoid ? (
+                              isSuperAdmin || log.date === todayDateStr ? (
+                                isVoid ? (
+                                  <button
+                                    type="button"
+                                    aria-label={`Restore ${log.memberName}`}
+                                    disabled={restoringId === log.id}
+                                    onClick={() => handleRestoreLog(log)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
+                                  >
+                                    <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
+                                    <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
+                                  </button>
+                                ) : (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      aria-label={`Edit ${log.memberName}`}
+                                      onClick={() => handleEditStart(log)}
+                                      className="p-1.5 rounded-lg border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent"
+                                    >
+                                      <Pencil size={14} aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Void ${log.memberName}`}
+                                      onClick={() => handleDeleteClick(log)}
+                                      className="p-1.5 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 hover:bg-[rgba(239,68,68,0.16)]"
+                                    >
+                                      <Ban size={14} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                )
+                              ) : (
                                 <button
                                   type="button"
-                                  aria-label={`Restore ${log.memberName}`}
-                                  disabled={restoringId === log.id}
-                                  onClick={() => handleRestoreLog(log)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
+                                  aria-label={`Request change for ${log.memberName}`}
+                                  disabled={hasPendingRequest(log.id)}
+                                  onClick={() => openChangeRequestModal(log, 'edit')}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-[rgba(245,158,11,0.1)] px-2 py-1 text-xs font-semibold text-amber-600 hover:bg-[rgba(245,158,11,0.2)] disabled:opacity-50"
                                 >
-                                  <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
-                                  <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
+                                  <span>{hasPendingRequest(log.id) ? 'Request Pending' : 'Request Change'}</span>
                                 </button>
-                              ) : (
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    aria-label={`Edit ${log.memberName}`}
-                                    onClick={() => handleEditStart(log)}
-                                    className="p-1.5 rounded-lg border border-border-default bg-surface text-text-secondary hover:border-accent hover:text-accent"
-                                  >
-                                    <Pencil size={14} aria-hidden="true" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`Void ${log.memberName}`}
-                                    onClick={() => handleDeleteClick(log)}
-                                    className="p-1.5 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 hover:bg-[rgba(239,68,68,0.16)]"
-                                  >
-                                    <Ban size={14} aria-hidden="true" />
-                                  </button>
-                                </div>
                               )
                             )}
                           </div>
@@ -2437,8 +2771,10 @@ export default function GymLogsPage() {
                                 approvingId === log.id ||
                                 deletingId === log.id ||
                                 bulkApproving ||
-                                (updating && isEditing)
+                                (updating && isEditing) ||
+                                isApprovalLocked(log)
                               }
+                              title={isApprovalLocked(log) ? 'Past dates are locked. Submit a change request to modify.' : undefined}
                               onChange={() => handleApprovalToggle(log)}
                               className="h-4 w-4 rounded border-border-default text-accent focus:ring-accent cursor-pointer"
                             />
@@ -2462,6 +2798,11 @@ export default function GymLogsPage() {
                                     Walk-in
                                   </span>
                                 )}
+                                {hasPendingRequest(log.id) ? (
+                                  <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.1)] px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 whitespace-nowrap">
+                                    Request Pending
+                                  </span>
+                                ) : null}
                               </div>
                             </div>
                           </td>
@@ -2471,7 +2812,12 @@ export default function GymLogsPage() {
                               <div className="space-y-1 text-left">
                                 <select
                                   value={editForm.subscriptionType}
-                                  onChange={(e) => handleEditChange('subscriptionType', e.target.value)}
+                                  onChange={(e) => handleEditSubscriptionChange(e, log)}
+                                  title={
+                                    !isSuperAdmin && isDailyPass(log.subscriptionType)
+                                      ? 'Daily Pass to Monthly requires a change request.'
+                                      : undefined
+                                  }
                                   className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
                                 >
                                   {SUBSCRIPTION_OPTIONS.map((opt) => (
@@ -2507,7 +2853,9 @@ export default function GymLogsPage() {
                                 type="date"
                                 value={editForm.date}
                                 max={todayDateStr}
+                                disabled={!isSuperAdmin}
                                 onChange={(e) => handleEditChange('date', e.target.value)}
+                                title={!isSuperAdmin ? 'Date changes require a change request.' : undefined}
                                 className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
                               />
                             ) : (
@@ -2536,7 +2884,7 @@ export default function GymLogsPage() {
                                 onChange={(e) => handleEditChange('timeOut', e.target.value)}
                                 className="rounded-lg border border-border-default bg-surface px-2 py-1 text-xs text-text-primary"
                               />
-                            ) : isOpen && !lockdownActive ? (
+                            ) : canQuickCheckOut(log) && !lockdownActive ? (
                               <button
                                 type="button"
                                 disabled={checkingOutId === log.id}
@@ -2560,7 +2908,7 @@ export default function GymLogsPage() {
                             <td className="px-3 py-3.5 text-right whitespace-nowrap">
                               {isEditing ? (
                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                  {!editForm.membershipOverride ? (
+                                  {isSuperAdmin && !editForm.membershipOverride ? (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -2593,39 +2941,52 @@ export default function GymLogsPage() {
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                  {isVoid ? (
+                                  {isSuperAdmin || log.date === todayDateStr ? (
+                                    isVoid ? (
+                                      <button
+                                        type="button"
+                                        aria-label={`Restore ${log.memberName}`}
+                                        title="Restore"
+                                        disabled={restoringId === log.id}
+                                        onClick={() => handleRestoreLog(log)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
+                                      >
+                                        <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
+                                        <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
+                                      </button>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          aria-label={`Edit ${log.memberName}`}
+                                          title="Edit"
+                                          onClick={() => handleEditStart(log)}
+                                          className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                                        >
+                                          <Pencil size={15} aria-hidden="true" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Void ${log.memberName}`}
+                                          title="Void"
+                                          onClick={() => handleDeleteClick(log)}
+                                          className="p-2 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
+                                        >
+                                          <Ban size={15} aria-hidden="true" />
+                                        </button>
+                                      </>
+                                    )
+                                  ) : (
                                     <button
                                       type="button"
-                                      aria-label={`Restore ${log.memberName}`}
-                                      title="Restore"
-                                      disabled={restoringId === log.id}
-                                      onClick={() => handleRestoreLog(log)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-border-default bg-surface px-2.5 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-emerald-500/40 hover:text-emerald-600 disabled:opacity-50"
+                                      aria-label={`Request change for ${log.memberName}`}
+                                      title="Request Change"
+                                      disabled={hasPendingRequest(log.id)}
+                                      onClick={() => openChangeRequestModal(log, 'edit')}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-[rgba(245,158,11,0.1)] px-2 py-1 text-xs font-semibold text-amber-600 transition-colors hover:bg-[rgba(245,158,11,0.2)] disabled:opacity-50"
                                     >
-                                      <RotateCcw size={13} className={restoringId === log.id ? 'animate-spin' : ''} aria-hidden="true" />
-                                      <span>{restoringId === log.id ? 'Restoring...' : 'Restore'}</span>
+                                      <span>{hasPendingRequest(log.id) ? 'Request Pending' : 'Request Change'}</span>
                                     </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        aria-label={`Edit ${log.memberName}`}
-                                        title="Edit"
-                                        onClick={() => handleEditStart(log)}
-                                        className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
-                                      >
-                                        <Pencil size={15} aria-hidden="true" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        aria-label={`Void ${log.memberName}`}
-                                        title="Void"
-                                        onClick={() => handleDeleteClick(log)}
-                                        className="p-2 rounded-lg border border-red-500/30 bg-[rgba(239,68,68,0.08)] text-red-600 transition-colors hover:bg-[rgba(239,68,68,0.16)]"
-                                      >
-                                        <Ban size={15} aria-hidden="true" />
-                                      </button>
-                                    </>
                                   )}
                                 </div>
                               )}
@@ -3118,6 +3479,28 @@ export default function GymLogsPage() {
         </AnimatePresence>,
         document.body
       ) : null}
+
+      <ChangeRequestModal
+        mode="request"
+        isOpen={changeRequestModal.open}
+        onClose={closeChangeRequestModal}
+        log={changeRequestModal.log}
+        action={changeRequestModal.action}
+        proposed={changeRequestModal.proposed}
+        onSubmit={handleSubmitChangeRequest}
+        isSubmitting={submittingRequest}
+      />
+
+      <ChangeRequestModal
+        mode="reason"
+        isOpen={reasonModal.open}
+        onClose={() => {
+          if (updating) return;
+          setReasonModal({ open: false, logId: null, payload: null });
+        }}
+        onSubmit={(data) => handleReasonSubmit(data.reason)}
+        isSubmitting={updating}
+      />
 
       <ConfirmModal
         isOpen={deleteModal.open}
