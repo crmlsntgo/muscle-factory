@@ -16,6 +16,14 @@ function DiscoveryStep({ value, onChange, onNext }, ref) {
   const [error, setError] = useState('');
 
   const handleSelect = (next) => {
+    if (value?.referralSource === next) {
+      if (next === 'other') {
+        onChange({ referralSource: null, referralOther: '' });
+      } else {
+        onChange({ referralSource: null });
+      }
+      return;
+    }
     onChange({ referralSource: next, referralOther: next === 'other' ? value?.referralOther || '' : '' });
   };
 

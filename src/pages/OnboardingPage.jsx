@@ -105,15 +105,26 @@ export default function OnboardingPage() {
       if (schedule === '2-3') suggested = 'light';
       else if (schedule === '4' || schedule === '5') suggested = 'moderate';
       else if (schedule === '6+') suggested = 'active';
-      if (suggested && !activityTouched) {
+      if (schedule === null) {
+        if (!activityTouched) setWizard((prev) => ({ ...prev, activityLevel: 'moderate' }));
+      } else if (suggested && !activityTouched) {
         setWizard((prev) => ({ ...prev, activityLevel: suggested }));
       }
-      const saved = await saveProgress({
+      const patch = {
         status: 'pending',
         currentStep: 2,
-        fitnessExperience: wizard.fitnessExperience || null,
+        fitnessExperience: wizard.fitnessExperience ?? null,
         workoutDaysPerWeek: schedule,
-      });
+      };
+      if (wizard.goal) patch.goal = wizard.goal;
+      const saved = await saveProgress(patch);
+      if (wizard.goal) {
+        try {
+          await updateUserClient(user?.uid || '', { goal: wizard.goal });
+        } catch {
+          // Best-effort goal sync; onboarding patch still persists.
+        }
+      }
       if (saved) setAnsweredAny(true);
       setStep(2);
       return;

@@ -80,7 +80,12 @@ function GoalStep({ value, onChange, onNext }, ref) {
               key={goalKey}
               type="button"
               aria-pressed={selected}
-              onClick={() => onChange({ ...value, goal: goalKey })}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  goal: value?.goal === goalKey ? null : goalKey,
+                })
+              }
               className={`relative flex flex-col gap-1 rounded-xl border p-4 text-left transition-colors ${
                 selected
                   ? 'border-red-500 bg-red-500/10 ring-1 ring-red-500/40 text-white'
@@ -112,7 +117,12 @@ function GoalStep({ value, onChange, onNext }, ref) {
                 key={option.value}
                 type="button"
                 aria-pressed={value?.fitnessExperience === option.value}
-                onClick={() => onChange({ ...value, fitnessExperience: option.value })}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    fitnessExperience: value?.fitnessExperience === option.value ? null : option.value,
+                  })
+                }
                 className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   value?.fitnessExperience === option.value
                     ? 'border-red-500 bg-red-500/10 text-white ring-1 ring-red-500/40'
@@ -133,7 +143,12 @@ function GoalStep({ value, onChange, onNext }, ref) {
                 key={option.value}
                 type="button"
                 aria-pressed={value?.workoutDaysPerWeek === option.value}
-                onClick={() => onChange({ ...value, workoutDaysPerWeek: option.value })}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    workoutDaysPerWeek: value?.workoutDaysPerWeek === option.value ? null : option.value,
+                  })
+                }
                 className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   value?.workoutDaysPerWeek === option.value
                     ? 'border-red-500 bg-red-500/10 text-white ring-1 ring-red-500/40'

@@ -10,7 +10,7 @@ import { calculateAll } from '../utils/calculators';
 import { kgToLb, lbToKg, cmToFt, ftToCm } from '../utils/calculators';
 import toast from 'react-hot-toast';
 import { motion as Motion, useReducedMotion } from 'motion/react';
-import { Check, Lock, Moon, Sun } from 'lucide-react';
+import { Check, Info, Lock, Moon, Sun } from 'lucide-react';
 import HelpTip from '../components/Common/HelpTip';
 
 const PROFILE_LIMITS = {
@@ -272,7 +272,10 @@ export default function ProfilePage() {
         sourceCalculationId: null,
       });
 
-      await markStatsConfigured(user.uid);
+      const marked = await markStatsConfigured(user.uid);
+      if (marked) {
+        setUserClient((prev) => (prev ? { ...prev, statsConfigured: true } : prev));
+      }
 
       setActiveGoal({
         goalType: profileData.goal,
@@ -573,6 +576,14 @@ export default function ProfilePage() {
         </div>
 
         <div className="space-y-5 min-w-0">
+          {userClient?.statsConfigured === false ? (
+            <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-surface-muted px-3 py-2.5 text-xs text-text-secondary">
+              <Info size={14} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />
+              <span>
+                Showing baseline defaults because body stats were skipped during setup. Update your stats and save to personalize your targets.
+              </span>
+            </div>
+          ) : null}
           <form noValidate onSubmit={handleSave} className="space-y-5">
             <Motion.div {...fadeIn(0.16)}>
               <div className="rounded-2xl bg-surface border border-border-subtle p-6 shadow-sm space-y-4">
