@@ -31,6 +31,7 @@ import {
   CreditCard,
   Eye,
   EyeOff,
+  Filter,
   History,
   LayoutGrid,
   List,
@@ -1013,40 +1014,11 @@ export default function MembershipPage() {
         </div>
       </Motion.div>
 
-      {/* Toolbar Card */}
+      {/* Memberships Roster Card */}
       <Motion.div {...fadeIn(0.08)}>
-        <div className="rounded-2xl bg-surface border border-border-subtle p-4 shadow-sm space-y-3">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary" size={18} aria-hidden="true" />
-              <input
-                type="text"
-                aria-label="Search membership records"
-                maxLength={80}
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
-                  setCurrentPage(1);
-                }}
-                placeholder="Search by member, email, plan, date, or payment..."
-                className="w-full pl-11 pr-10 py-2.5 rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
-              />
-              {searchTerm ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setSearchTerm('');
-                    setCurrentPage(1);
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-text-muted hover:text-text-primary"
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface-muted p-1 border border-border-subtle overflow-visible">
+        <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-1 flex-nowrap overflow-x-auto max-w-full rounded-xl bg-surface-muted p-1 border border-border-subtle">
               {[
                 { id: 'all', label: 'All', count: statusCounts.all },
                 { id: 'active', label: 'Active', count: statusCounts.active },
@@ -1074,10 +1046,45 @@ export default function MembershipPage() {
                 </button>
               ))}
             </div>
+
+            <span className="shrink-0 self-start lg:self-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums border-border-subtle bg-surface-muted text-text-secondary">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Memberships · {statusCounts.active} active
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={15} aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search membership records"
+                maxLength={80}
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
+                  setCurrentPage(1);
+                }}
+                placeholder="Search by member, email, plan, date, or payment..."
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
+              />
+              {searchTerm ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setCurrentPage(1);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="relative shrink-0">
+              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
               <select
                 aria-label="Filter by membership type"
                 value={typeFilter}
@@ -1085,14 +1092,17 @@ export default function MembershipPage() {
                   setTypeFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="rounded-xl border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary"
+                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
               >
                 <option value="all" className="bg-surface text-text-primary">All Types</option>
                 {MEMBERSHIP_TYPES.map((t) => (
                   <option key={t} value={t} className="bg-surface text-text-primary">{t}</option>
                 ))}
               </select>
+            </div>
 
+            <div className="relative shrink-0">
+              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
               <select
                 aria-label="Filter by payment method"
                 value={paymentFilter}
@@ -1100,27 +1110,27 @@ export default function MembershipPage() {
                   setPaymentFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="rounded-xl border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary"
+                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
               >
                 <option value="all" className="bg-surface text-text-primary">All Payments</option>
                 {PAYMENT_METHODS.map((m) => (
                   <option key={m} value={m} className="bg-surface text-text-primary">{m}</option>
                 ))}
               </select>
-
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex items-center gap-1 rounded-xl border border-border-default px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
-                >
-                  <RotateCcw size={12} aria-hidden="true" />
-                  Reset filters
-                </button>
-              ) : null}
             </div>
 
-            <div className="hidden md:inline-flex rounded-xl border border-border-subtle bg-surface-muted p-1">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 rounded-xl border border-border-default px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Reset filters
+              </button>
+            ) : null}
+
+            <div className="hidden md:inline-flex shrink-0 sm:ml-auto rounded-xl border border-border-subtle bg-surface-muted p-1">
               <button
                 type="button"
                 aria-pressed={viewMode === 'table'}
@@ -1147,13 +1157,9 @@ export default function MembershipPage() {
               </button>
             </div>
           </div>
-        </div>
-      </Motion.div>
-
-      {/* Roster Display */}
       {visibleRecords.length === 0 ? (
         <Motion.div {...fadeIn(0.12)}>
-          <div className="rounded-2xl bg-surface border border-border-subtle p-12 text-center shadow-sm">
+          <div className="p-12 text-center">
             <CreditCard size={32} className="mx-auto text-text-muted mb-2" aria-hidden="true" />
             <p className="text-text-muted mb-4">
               {hasActiveFilters ? 'No matching membership records found.' : 'No membership records yet.'}
@@ -1180,8 +1186,7 @@ export default function MembershipPage() {
           </div>
         </Motion.div>
       ) : (
-        <Motion.div {...fadeIn(0.12)}>
-          <div className="rounded-2xl bg-surface border border-border-subtle p-6 shadow-sm">
+        <>
             {/* Cards View (Mobile or Desktop Cards mode) */}
             <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
               {paginatedRecords.map((record) => {
@@ -1309,33 +1314,33 @@ export default function MembershipPage() {
               <table className="w-full text-sm text-left">
                 <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
                   <tr>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-left" aria-sort={sortConfig.key === 'memberName' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-left" aria-sort={sortConfig.key === 'memberName' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('memberName')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Member {renderSortIcon('memberName')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'membershipType' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'membershipType' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('membershipType')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Plan {renderSortIcon('membershipType')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Status</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'startDate' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center">Status</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'startDate' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('startDate')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Start {renderSortIcon('startDate')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'expirationDate' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'expirationDate' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('expirationDate')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Expires {renderSortIcon('expirationDate')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'paymentMethod' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'paymentMethod' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('paymentMethod')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Payment {renderSortIcon('paymentMethod')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-right">Actions</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1348,7 +1353,7 @@ export default function MembershipPage() {
                         onClick={() => setHistoryRecord(record)}
                         className="border-b border-border-subtle/50 hover:bg-surface-muted/50 cursor-pointer transition-colors"
                       >
-                        <td className="px-4 py-3.5 whitespace-nowrap text-left">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-left">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent font-bold tabular-nums">
                               {getInitials(record.memberName)}
@@ -1365,29 +1370,29 @@ export default function MembershipPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center">
                           <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
                             {record.membershipType || '—'}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center">
                           <div className="inline-flex flex-col items-center gap-0.5">
                             {statusBadge(status)}
                             <span className="text-[11px] text-text-muted tabular-nums">{timing}</span>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
                           {formatDisplayDate(record.startDate)}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
                           {formatDisplayDate(record.expirationDate)}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center">
                           <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2.5 py-0.5 text-xs font-medium text-text-secondary">
                             {record.paymentMethod || '—'}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-right">
                           <div className="inline-flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
@@ -1508,12 +1513,13 @@ export default function MembershipPage() {
                 >
                   Next
                   <ChevronRight size={14} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </Motion.div>
-      )}
+                 </button>
+               </div>
+             </div>
+             </>
+           )}
+         </section>
+       </Motion.div>
 
       {/* Portaled Slide-Over Membership History & Details Drawer */}
       {typeof document !== 'undefined' ? createPortal(
