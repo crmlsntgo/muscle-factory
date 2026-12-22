@@ -57,6 +57,7 @@ import ConfirmModal from '../components/Common/ConfirmModal';
 import DatePicker from '../components/ui/DatePicker';
 import ChangeRequestModal from '../components/Attendance/ChangeRequestModal';
 import OwnerAuditPanel from '../components/Attendance/OwnerAuditPanel';
+import FilterSelect from '../components/Common/FilterSelect';
 import { useLockdown } from '../context/useLockdown';
 import {
   evaluateMembershipEligibility,
@@ -2305,24 +2306,16 @@ export default function GymLogsPage() {
               ) : null}
             </div>
 
-            <div className="relative shrink-0">
-              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
-              <select
-                aria-label="Filter by subscription category"
-                value={subscriptionFilter}
-                onChange={(e) => {
-                  setSubscriptionFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
-              >
-                {SUBSCRIPTION_FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value} className="bg-surface text-text-primary">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <FilterSelect
+              icon={Filter}
+              ariaLabel="Filter by subscription type"
+              value={subscriptionFilter}
+              onChange={(next) => {
+                setSubscriptionFilter(next);
+                setCurrentPage(1);
+              }}
+              options={SUBSCRIPTION_FILTER_OPTIONS}
+            />
 
             <div className="flex items-center gap-2 sm:ml-auto shrink-0">
               <div
@@ -3005,21 +2998,18 @@ export default function GymLogsPage() {
                   Showing {filteredLogs.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredLogs.length)} of {filteredLogs.length} {filteredLogs.length === 1 ? 'record' : 'records'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Rows per page"
+                  <FilterSelect
+                    align="right"
+                    placement="auto"
+                    minMenuWidth={128}
+                    ariaLabel="Records per page"
                     value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
+                    onChange={(next) => {
+                      setPageSize(Number(next));
                       setCurrentPage(1);
                     }}
-                    className="rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs font-medium text-text-primary"
-                  >
-                    {[10, 25, 50].map((size) => (
-                      <option key={size} value={size} className="bg-surface text-text-primary">
-                        {size} / page
-                      </option>
-                    ))}
-                  </select>
+                    options={[10, 25, 50].map((size) => ({ value: size, label: `${size} / page` }))}
+                  />
                   <button
                     type="button"
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}

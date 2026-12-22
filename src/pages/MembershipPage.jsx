@@ -46,6 +46,7 @@ import {
 import { validateEmail, validateAlphabeticName } from '../utils/validators';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/useTheme';
+import FilterSelect from '../components/Common/FilterSelect';
 import {
   hasOverlappingMembership,
   isMembershipActiveOn,
@@ -1083,41 +1084,33 @@ export default function MembershipPage() {
               ) : null}
             </div>
 
-            <div className="relative shrink-0">
-              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
-              <select
-                aria-label="Filter by membership type"
-                value={typeFilter}
-                onChange={(e) => {
-                  setTypeFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
-              >
-                <option value="all" className="bg-surface text-text-primary">All Types</option>
-                {MEMBERSHIP_TYPES.map((t) => (
-                  <option key={t} value={t} className="bg-surface text-text-primary">{t}</option>
-                ))}
-              </select>
-            </div>
+            <FilterSelect
+              icon={Filter}
+              ariaLabel="Filter by plan type"
+              value={typeFilter}
+              onChange={(next) => {
+                setTypeFilter(next);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All Types' },
+                ...MEMBERSHIP_TYPES.map((t) => ({ value: t, label: t })),
+              ]}
+            />
 
-            <div className="relative shrink-0">
-              <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={14} aria-hidden="true" />
-              <select
-                aria-label="Filter by payment method"
-                value={paymentFilter}
-                onChange={(e) => {
-                  setPaymentFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="pl-8 pr-3 py-2 text-xs font-medium rounded-xl bg-surface border border-border-default text-text-primary"
-              >
-                <option value="all" className="bg-surface text-text-primary">All Payments</option>
-                {PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m} className="bg-surface text-text-primary">{m}</option>
-                ))}
-              </select>
-            </div>
+            <FilterSelect
+              icon={Filter}
+              ariaLabel="Filter by payment method"
+              value={paymentFilter}
+              onChange={(next) => {
+                setPaymentFilter(next);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All Payments' },
+                ...PAYMENT_METHODS.map((m) => ({ value: m, label: m })),
+              ]}
+            />
 
             {hasActiveFilters ? (
               <button
@@ -1462,20 +1455,19 @@ export default function MembershipPage() {
               <p className="text-xs text-text-muted tabular-nums">
                 Showing {visibleRecords.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, visibleRecords.length)} of {visibleRecords.length} {visibleRecords.length === 1 ? 'record' : 'records'}
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Rows per page"
+               <div className="flex flex-wrap items-center gap-2">
+                <FilterSelect
+                  align="right"
+                  placement="auto"
+                  minMenuWidth={128}
+                  ariaLabel="Records per page"
                   value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value));
+                  onChange={(next) => {
+                    setPageSize(Number(next));
                     setCurrentPage(1);
                   }}
-                  className="rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs font-medium text-text-primary"
-                >
-                  {[10, 25, 50].map((size) => (
-                    <option key={size} value={size} className="bg-surface text-text-primary">{size} / page</option>
-                  ))}
-                </select>
+                  options={[10, 25, 50].map((size) => ({ value: size, label: `${size} / page` }))}
+                />
                 <button
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
