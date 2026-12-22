@@ -24,6 +24,7 @@ import FoodLogPage from './pages/FoodLogPage';
 import ClientPage from './pages/ClientPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
+import OnboardingPage from './pages/OnboardingPage';
 import MembershipPage from './pages/MembershipPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import GymLogsPage from './pages/GymLogsPage';
@@ -99,6 +100,14 @@ export default function App() {
                 }
               />
               <Route path="/legal/terms-and-privacy" element={<LegalTermsPage />} />
+              <Route
+                path="/onboarding"
+                element={
+                  <ProtectedRoute>
+                    <OnboardingPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Protected */}
               <Route

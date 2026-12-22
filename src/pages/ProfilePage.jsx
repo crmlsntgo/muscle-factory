@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useActiveUser } from '../context/useActiveUser';
 import { useTheme } from '../context/useTheme';
-import { getUserClient, updateUserClient, getUserGoal, setUserGoal } from '../services/firestoreService';
+import { getUserClient, markStatsConfigured, updateUserClient, getUserGoal, setUserGoal } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { validateClientInputs } from '../utils/validators';
 import { calculateAll } from '../utils/calculators';
@@ -271,6 +271,8 @@ export default function ProfilePage() {
         source: 'profile',
         sourceCalculationId: null,
       });
+
+      await markStatsConfigured(user.uid);
 
       setActiveGoal({
         goalType: profileData.goal,

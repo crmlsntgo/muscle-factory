@@ -23,6 +23,7 @@ import {
   getUserGoal,
   deleteCalculation,
   updateUserClient,
+  markStatsConfigured,
 } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { formatNumber, formatDate } from '../utils/formatters';
@@ -246,6 +247,7 @@ export default function CalculatorPage() {
       if (isClientView) return;
       try {
         await updateUserClient(currentUserId, { goal: safeGoal });
+        await markStatsConfigured(currentUserId);
       } catch {
         console.error('Failed to sync profile goal');
       }
@@ -564,6 +566,7 @@ export default function CalculatorPage() {
       if (!isClientView) {
         try {
           await updateUserClient(currentUserId, { goal: validGoal });
+          await markStatsConfigured(currentUserId);
         } catch {
           console.error('Failed to sync profile goal');
         }

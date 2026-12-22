@@ -2386,3 +2386,29 @@ export const findUserByEmail = async (email) => {
   return matches.length ? matches[0] : null;
 };
 
+export const markStatsConfigured = async (uid) => {
+  if (!uid) return false;
+  try {
+    await updateDoc(doc(db, 'users', uid), { statsConfigured: true, updatedAt: nowIso() });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const saveOnboardingProgress = async (uid, patch) => {
+  if (!uid || !patch || typeof patch !== 'object') return false;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
+    const existing = snap.exists() ? snap.data()?.onboarding : null;
+    const merged =
+      existing && typeof existing === 'object' ? { ...existing, ...patch } : { ...patch };
+    await updateDoc(userRef, { onboarding: merged, updatedAt: nowIso() });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { motion as Motion, useReducedMotion } from 'motion/react';
 import {
@@ -127,6 +127,7 @@ function StatCard({ icon, label, value, sub, prominent = false, helpTerm = null 
 export default function DashboardPage() {
   const { user, isAdmin, isSuperAdmin } = useAuth();
   const { theme } = useTheme();
+  const navigate = useNavigate();
   const { activeUserId, activeUserData } = useActiveUser();
   const { setAllInputs } = useCalculations({ persist: false, cacheKey: null });
   const [client, setClient] = useState(null);
@@ -240,10 +241,25 @@ export default function DashboardPage() {
 
       setClient(clientData);
 
+      if (
+        !isAdmin &&
+        !isClientView &&
+        clientData &&
+        clientData?.onboarding?.status === 'pending'
+      ) {
+        navigate('/onboarding', { replace: true });
+      }
+
       const nextResolved = resolveUserTargets(goalData, clientData);
       setResolvedTargets(nextResolved);
       setHasProfileGoal(
-        Boolean(clientData?.goal && clientData?.weight?.value > 0 && clientData?.height?.value > 0)
+        Boolean(
+          clientData?.statsConfigured === true ||
+          (clientData?.statsConfigured !== false &&
+            clientData?.goal &&
+            clientData?.weight?.value > 0 &&
+            clientData?.height?.value > 0)
+        )
       );
 
       setAllInputs({
@@ -288,7 +304,7 @@ export default function DashboardPage() {
         setRefreshing(false);
       }
     }
-  }, [currentUserId, isClientView, localToday, setAllInputs]);
+   }, [currentUserId, isClientView, localToday, setAllInputs, isAdmin, navigate]);
 
   useEffect(() => {
     if (!currentUserId) return;

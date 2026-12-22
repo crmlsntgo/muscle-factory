@@ -130,9 +130,20 @@ export default function RegisterPage() {
         weight: { value: 70, unit: 'kg' },
         activityLevel: 'moderate',
         goal: 'maintain',
+        statsConfigured: false,
+        onboarding: {
+          status: 'pending',
+          currentStep: 0,
+          skippedSteps: [],
+          referralSource: null,
+          referralOther: '',
+          fitnessExperience: null,
+          workoutDaysPerWeek: null,
+          completedAt: null,
+        },
       });
       toast.success('Account created!');
-      navigate('/dashboard');
+      navigate('/onboarding');
     } catch (err) {
       toast.error(mapRegisterError(err));
     } finally {
