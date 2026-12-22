@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion as Motion, useReducedMotion } from 'motion/react';
 import {
   Bell,
@@ -23,6 +23,22 @@ import {
 } from '../../services/firestoreService';
 
 const MEMBER_SYSTEM_ALERTS = [];
+
+const ATTENDANCE_NOTIFICATION_ROUTES = {
+  'gym_log_change_request': '/gym-logs?tab=requests',
+  'gym_log_change_request_resolved': '/gym-logs?tab=requests',
+};
+
+const getAttendanceNotificationRoute = (notification, isSuper) => {
+  if (!notification?.type) return null;
+  if (Object.prototype.hasOwnProperty.call(ATTENDANCE_NOTIFICATION_ROUTES, notification.type)) {
+    return ATTENDANCE_NOTIFICATION_ROUTES[notification.type];
+  }
+  if (notification.type === 'gym_log_edit_alert' || notification.type === 'gym_log_override_alert') {
+    return isSuper ? '/gym-logs?tab=audit' : '/gym-logs';
+  }
+  return null;
+};
 
 const NOTIFICATION_TYPE_META = {
   promotion: { label: 'Promotion', Icon: Sparkles },
@@ -149,7 +165,7 @@ function SwipeableNotificationRow({ notification, onOpen, onDismiss }) {
           transition: dragging ? 'none' : 'transform 180ms ease',
           touchAction: 'pan-y',
         }}
-        className={`group flex w-full min-w-0 items-center gap-3 overflow-hidden px-4 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+        className={`group flex w-full min-w-0 cursor-pointer items-center gap-3 overflow-hidden px-4 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
           isUnread ? 'bg-accent-subtle/40 hover:bg-accent-subtle/70' : 'bg-surface hover:bg-surface-subtle'
         }`}
       >
@@ -202,6 +218,7 @@ export default function NotificationsPopover() {
   const { user, isAdmin, isSuperAdmin } = useAuth();
   const { lockdownActive } = useLockdown();
   const location = useLocation();
+  const navigate = useNavigate();
   const shouldReduce = useReducedMotion();
 
   const [notifications, setNotifications] = useState([]);
@@ -466,7 +483,22 @@ export default function NotificationsPopover() {
     }
   };
 
-  const handleNotificationOpen = (notification) => {
+  const handleNotificationOpen = async (notification) => {
+    if (notificationsDisabled) return;
+
+    const route = getAttendanceNotificationRoute(notification, isSuperAdmin);
+    if (route) {
+      setPopoverOpen(false);
+      setSelectedNotification(null);
+      try {
+        await handleNotificationClick(notification);
+      } catch {
+        // Navigation still happens if marking read fails or it is already read.
+      }
+      navigate(route);
+      return;
+    }
+
     setPopoverOpen(false);
     setSelectedNotification(notification);
     if (!notification.read) {

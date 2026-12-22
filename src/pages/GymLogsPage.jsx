@@ -3489,6 +3489,7 @@ export default function GymLogsPage() {
         proposed={changeRequestModal.proposed}
         onSubmit={handleSubmitChangeRequest}
         isSubmitting={submittingRequest}
+        maxDate={todayDateStr}
       />
 
       <ChangeRequestModal
@@ -3500,6 +3501,7 @@ export default function GymLogsPage() {
         }}
         onSubmit={(data) => handleReasonSubmit(data.reason)}
         isSubmitting={updating}
+        maxDate={todayDateStr}
       />
 
       <ConfirmModal

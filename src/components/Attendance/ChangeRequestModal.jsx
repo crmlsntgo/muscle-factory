@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { getManilaTodayStr } from '../../services/firestoreService';
 
 const SUBSCRIPTION_OPTIONS = [
   { value: 'daily pass', label: 'Daily Pass' },
@@ -25,6 +26,7 @@ export default function ChangeRequestModal({
   onSubmit,
   isSubmitting = false,
   error = '',
+  maxDate,
 }) {
   const [selectedAction, setSelectedAction] = useState(action);
   const [reason, setReason] = useState('');
@@ -37,6 +39,16 @@ export default function ChangeRequestModal({
     timeIn: formatTimeInput(initialProposed.timeIn !== undefined ? initialProposed.timeIn : log?.timeIn),
     timeOut: formatTimeInput(initialProposed.timeOut !== undefined ? initialProposed.timeOut : log?.timeOut),
   }));
+  const reasonInputRef = useRef(null);
+
+  const effectiveMaxDate = typeof maxDate === 'string' && maxDate ? maxDate : getManilaTodayStr();
+  const isFutureProposedDate = Boolean(
+    mode === 'request' &&
+      selectedAction === 'edit' &&
+      editProposed.date &&
+      effectiveMaxDate &&
+      editProposed.date > effectiveMaxDate
+  );
   const modalRef = useRef(null);
 
   useEffect(() => {
@@ -57,13 +69,17 @@ export default function ChangeRequestModal({
   }, [isOpen, onClose]);
 
   useEffect(() => {
-    if (!isOpen || !modalRef.current) return undefined;
-    const focusable = modalRef.current.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    setTimeout(() => first?.focus(), 0);
-    return undefined;
+    if (!isOpen) return undefined;
+    const previouslyFocused = document.activeElement;
+    const timer = window.setTimeout(() => {
+      reasonInputRef.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
   }, [isOpen]);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -89,6 +105,7 @@ export default function ChangeRequestModal({
   const handleSubmit = () => {
     if (isSubmitting) return;
     if (!reasonValid) return;
+    if (isFutureProposedDate) return;
     if (mode === 'reason') {
       onSubmit({ reason: reason.replace(/\s+/g, ' ').trim().slice(0, 300) });
       return;
@@ -225,10 +242,16 @@ export default function ChangeRequestModal({
                 <input
                   type="date"
                   value={editProposed.date}
+                  max={effectiveMaxDate}
                   onChange={(e) => handleProposedChange('date', e.target.value)}
                   disabled={isSubmitting}
                   className="w-full rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs text-text-primary"
                 />
+                {isFutureProposedDate ? (
+                  <p role="alert" className="mt-1 text-xs text-danger">
+                    Proposed date cannot be in the future.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-text-muted mb-1">Time In</label>
@@ -265,6 +288,7 @@ export default function ChangeRequestModal({
           </div>
           <textarea
             id="change-request-reason"
+            ref={reasonInputRef}
             rows={3}
             value={reason}
             onChange={(e) => setReason(e.target.value.slice(0, 300))}
@@ -294,7 +318,7 @@ export default function ChangeRequestModal({
           </button>
           <button
             type="button"
-            disabled={isSubmitting || !reasonValid}
+            disabled={isSubmitting || !reasonValid || isFutureProposedDate}
             onClick={handleSubmit}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
           >
