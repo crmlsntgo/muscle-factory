@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
 import toast from 'react-hot-toast';
+import { ArrowRight } from 'lucide-react';
 import { serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -42,6 +43,7 @@ export default function OnboardingPage() {
     activityLevel: 'moderate',
   });
   const [answeredAny, setAnsweredAny] = useState(false);
+  const [activityTouched, setActivityTouched] = useState(false);
   const [statsConfigured, setStatsConfigured] = useState(false);
   const [statsResult, setStatsResult] = useState(null);
   const stepRef = useRef(null);
@@ -98,11 +100,19 @@ export default function OnboardingPage() {
         toast.error('Pick a goal to continue.');
         return;
       }
+      const schedule = wizard.workoutDaysPerWeek;
+      let suggested = null;
+      if (schedule === '2-3') suggested = 'light';
+      else if (schedule === '4' || schedule === '5') suggested = 'moderate';
+      else if (schedule === '6+') suggested = 'active';
+      if (suggested && !activityTouched) {
+        setWizard((prev) => ({ ...prev, activityLevel: suggested }));
+      }
       const saved = await saveProgress({
         status: 'pending',
         currentStep: 2,
         fitnessExperience: wizard.fitnessExperience || null,
-        workoutDaysPerWeek: wizard.workoutDaysPerWeek || null,
+        workoutDaysPerWeek: schedule,
       });
       if (saved) setAnsweredAny(true);
       setStep(2);
@@ -211,6 +221,14 @@ export default function OnboardingPage() {
     setStep(2);
   };
 
+  const handleWizardChange = (next) => {
+    const prevActivity = wizard.activityLevel;
+    setWizard((prev) => ({ ...prev, ...next }));
+    if ('activityLevel' in next && next.activityLevel !== prevActivity) {
+      setActivityTouched(true);
+    }
+  };
+
   const ActiveStep = STEP_COMPONENTS[step];
   const progressWidth =
     step >= 3 ? '100%' : `${((step + 1) / TOTAL_WIZARD_STEPS) * 100}%`;
@@ -235,9 +253,10 @@ export default function OnboardingPage() {
 
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0a0c11]/90 backdrop-blur-sm">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 text-white">
+          <div className="flex items-center gap-3 text-white">
             <span className="text-lg font-black tracking-tight">Muscle Factory</span>
-            <span className="hidden text-xs text-zinc-400 sm:inline">onboarding</span>
+            <span className="hidden h-4 w-px bg-white/15 sm:block" aria-hidden="true" />
+            <span className="hidden text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-400 sm:inline">Setup</span>
           </div>
           <div className="flex items-center gap-4">
             {step < 3 ? (
@@ -268,8 +287,8 @@ export default function OnboardingPage() {
               <ActiveStep
                 ref={stepRef}
                 value={wizard}
-                onChange={(next) => setWizard((prev) => ({ ...prev, ...next }))}
-                onNext={handleBodyStatsContinue}
+                onChange={handleWizardChange}
+                onNext={step === 2 ? handleBodyStatsContinue : () => {}}
               />
             ) : (
               <PlanRevealStep
@@ -284,31 +303,36 @@ export default function OnboardingPage() {
         </AnimatePresence>
 
         {step < 3 ? (
-          <div className="sticky bottom-4 z-30 mt-8 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#10131a]/90 p-3 shadow-2xl sm:bottom-6">
-            {step > 0 ? (
+          <footer className="mt-8 border-t border-white/10 pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {step > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleBack}
+                    className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
+                  >
+                    Back
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={handleSkipStep}
+                  className="text-xs font-semibold text-zinc-400 transition-colors hover:text-white"
+                >
+                  Skip
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={handleBack}
-                className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
+                onClick={handleNextStep}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 shadow-lg shadow-red-600/20"
               >
-                Back
+                <span>{step === 2 ? 'Save & Preview Plan' : 'Next'}</span>
+                <ArrowRight size={15} aria-hidden="true" />
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={handleSkipStep}
-              className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
-            >
-              Skip
-            </button>
-            <button
-              type="button"
-              onClick={handleNextStep}
-              className="ml-auto rounded-xl bg-red-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500"
-            >
-              {step === 2 ? 'Save & Preview Plan' : 'Next'}
-            </button>
-          </div>
+            </div>
+          </footer>
         ) : null}
       </main>
     </div>

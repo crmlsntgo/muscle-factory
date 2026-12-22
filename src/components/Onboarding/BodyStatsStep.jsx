@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useState } from 'react';
 import { calculateAll } from '../../utils/calculators';
-import { ACTIVITY_LEVELS } from '../../utils/constants';
+import { ACTIVITY_LEVELS, GOAL_PRESETS } from '../../utils/constants';
+import { formatNumber } from '../../utils/formatters';
 
 const GENDER_OPTIONS = ['male', 'female'];
 const HEIGHT_UNITS = ['cm', 'ft'];
@@ -9,6 +10,25 @@ const WEIGHT_UNITS = ['kg', 'lb'];
 const toSafeNum = (value) => {
   const num = Number(value);
   return Number.isFinite(num) ? num : 0;
+};
+
+const goalPillLabel = (goal) => {
+  const preset = GOAL_PRESETS[goal];
+  if (!preset) return 'Maintain';
+  const adj = preset.calorieAdjust;
+  const adjStr = adj === 0 ? '0 kcal/day' : `${adj > 0 ? '+' : ''}${adj} kcal/day`;
+  return `${preset.label} · ${adjStr}`;
+};
+
+const activitySubtitle = (value) => {
+  const map = {
+    sedentary: 'Little or no exercise',
+    light: '1–3 days/week',
+    moderate: '3–5 days/week',
+    active: '6–7 days/week',
+    extra: 'Physical job / twice-daily training',
+  };
+  return map[value] || '';
 };
 
 function BodyStatsStep({ value, onChange, onNext }, ref) {
@@ -34,6 +54,39 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
     goal,
   });
 
+  const heightCm = heightUnit === 'ft' ? toSafeNum(heightValue) * 30.48 : toSafeNum(heightValue);
+  const weightKg = weightUnit === 'lb' ? toSafeNum(weightValue) * 0.453592 : toSafeNum(weightValue);
+
+  const heightHelper =
+    heightUnit === 'cm'
+      ? `≈ ${Math.floor(toSafeNum(heightValue) / 30.48)}' ${(((toSafeNum(heightValue) / 30.48) % 1) * 12).toFixed(1)}"`
+      : `≈ ${Math.round(heightCm)} cm`;
+  const weightHelper =
+    weightUnit === 'kg'
+      ? `≈ ${(toSafeNum(weightValue) * 2.20462).toFixed(1)} lb`
+      : `≈ ${weightKg.toFixed(1)} kg`;
+
+  const heightM = heightCm / 100;
+  const heightSquared = heightM * heightM;
+  const minKg = 18.5 * heightSquared;
+  const maxKg = 24.9 * heightSquared;
+  const rangeLabel =
+    weightUnit === 'lb'
+      ? `${(minKg * 2.20462).toFixed(1)}–${(maxKg * 2.20462).toFixed(1)} lb`
+      : `${minKg.toFixed(1)}–${maxKg.toFixed(1)} kg`;
+
+  const totalMacroGrams =
+    (calc.macros.protein || 0) + (calc.macros.carbs || 0) + (calc.macros.fats || 0) || 1;
+  const macroShare = (grams) => Math.min(100, ((grams || 0) / totalMacroGrams) * 100);
+  const macroKcal = (key) => {
+    if (key === 'fats') return Math.round((calc.macros.fats || 0) * 9);
+    return Math.round((calc.macros[key] || 0) * 4);
+  };
+  const macroPercent = (key) => {
+    const total = calc.calories > 0 ? calc.calories : 1;
+    return Math.min(100, Math.round((macroKcal(key) / total) * 100));
+  };
+
   const handleUnitToggleHeight = (unit) => {
     if (heightUnit === unit) return;
     const num = toSafeNum(heightValue);
@@ -45,9 +98,9 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
   const handleUnitToggleWeight = (unit) => {
     if (weightUnit === unit) return;
     const num = toSafeNum(weightValue);
-    const converted = unit === 'lb' ? num * 2.20462 : num * 0.453592;
+    const converted = weightUnit === 'kg' ? num * 2.20462 : num * 0.453592;
     const rounded = Math.round(converted * 10) / 10;
-    onChange({ ...value, weightUnit: unit, heightValue: value?.heightValue, weightValue: rounded.toString() });
+    onChange({ ...value, weightUnit: unit, weightValue: rounded.toString() });
   };
 
   const validate = () => {
@@ -93,17 +146,15 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
         <div className="space-y-5">
           <div className="space-y-2">
             <p className="text-sm font-semibold text-white">Gender</p>
-            <div className="flex flex-wrap gap-2">
+            <div className="inline-flex w-full max-w-xs rounded-xl border border-white/15 bg-white/[0.03] p-1 sm:w-auto">
               {GENDER_OPTIONS.map((option) => (
                 <button
                   key={option}
                   type="button"
                   aria-pressed={gender === option}
                   onClick={() => onChange({ ...value, gender: option })}
-                  className={`rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${
-                    gender === option
-                      ? 'border-red-500 bg-red-500/10 text-white ring-1 ring-red-500/40'
-                      : 'border-white/15 bg-white/[0.03] text-zinc-300 hover:text-white'
+                  className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                    gender === option ? 'bg-red-600 text-white' : 'text-zinc-300 hover:text-white'
                   }`}
                 >
                   {option === 'male' ? 'Male' : 'Female'}
@@ -126,16 +177,23 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-white">Height</p>
-              <div className="flex rounded-full border border-white/15 bg-white/[0.03] p-0.5">
+            <p className="text-sm font-semibold text-white">Height</p>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                step={heightUnit === 'ft' ? 0.01 : 1}
+                value={heightValue}
+                onChange={(e) => onChange({ ...value, heightValue: e.target.value })}
+                className="w-full max-w-xs flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
+              />
+              <div className="flex shrink-0 rounded-full border border-white/15 bg-white/[0.03] p-0.5">
                 {HEIGHT_UNITS.map((unit) => (
                   <button
                     key={unit}
                     type="button"
                     aria-pressed={heightUnit === unit}
                     onClick={() => handleUnitToggleHeight(unit)}
-                    className={`rounded-full px-2 py-0.5 text-xs font-semibold transition-colors ${
+                    className={`rounded-full px-2 py-1 text-xs font-semibold transition-colors ${
                       heightUnit === unit ? 'bg-red-600 text-white' : 'text-zinc-300 hover:text-white'
                     }`}
                   >
@@ -144,27 +202,28 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                 ))}
               </div>
             </div>
-            <input
-              type="number"
-              step={heightUnit === 'ft' ? 0.01 : 1}
-              value={heightValue}
-              onChange={(e) => onChange({ ...value, heightValue: e.target.value })}
-              className="w-full max-w-xs rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
-            />
+            <p className="text-[11px] tabular-nums text-zinc-400">{heightHelper}</p>
             {errors.height ? <p role="alert" className="text-xs text-red-400">{errors.height}</p> : null}
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-white">Weight</p>
-              <div className="flex rounded-full border border-white/15 bg-white/[0.03] p-0.5">
+            <p className="text-sm font-semibold text-white">Weight</p>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                step={0.1}
+                value={weightValue}
+                onChange={(e) => onChange({ ...value, weightValue: e.target.value })}
+                className="w-full max-w-xs flex-1 rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
+              />
+              <div className="flex shrink-0 rounded-full border border-white/15 bg-white/[0.03] p-0.5">
                 {WEIGHT_UNITS.map((unit) => (
                   <button
                     key={unit}
                     type="button"
                     aria-pressed={weightUnit === unit}
                     onClick={() => handleUnitToggleWeight(unit)}
-                    className={`rounded-full px-2 py-0.5 text-xs font-semibold transition-colors ${
+                    className={`rounded-full px-2 py-1 text-xs font-semibold transition-colors ${
                       weightUnit === unit ? 'bg-red-600 text-white' : 'text-zinc-300 hover:text-white'
                     }`}
                   >
@@ -173,67 +232,97 @@ function BodyStatsStep({ value, onChange, onNext }, ref) {
                 ))}
               </div>
             </div>
-            <input
-              type="number"
-              step={weightUnit === 'lb' ? 0.1 : 0.1}
-              value={weightValue}
-              onChange={(e) => onChange({ ...value, weightValue: e.target.value })}
-              className="w-full max-w-xs rounded-xl bg-[#0c0f15] border border-white/15 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/25 focus:outline-none"
-            />
+            <p className="text-[11px] tabular-nums text-zinc-400">{weightHelper}</p>
             {errors.weight ? <p role="alert" className="text-xs text-red-400">{errors.weight}</p> : null}
           </div>
 
           <div className="space-y-2">
             <p className="text-sm font-semibold text-white">Activity level</p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {ACTIVITY_LEVELS.map((level) => (
-                <button
-                  key={level.value}
-                  type="button"
-                  aria-pressed={activityLevel === level.value}
-                  onClick={() => onChange({ ...value, activityLevel: level.value })}
-                  className={`rounded-xl border p-2.5 text-left text-xs transition-colors ${
-                    activityLevel === level.value
-                      ? 'border-red-500 bg-red-500/10 ring-1 ring-red-500/40 text-white'
-                      : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.06] hover:text-white'
-                  }`}
-                >
-                  <span className="font-semibold">{level.label.split(' (')[0]}</span>
-                </button>
-              ))}
+            <div className="space-y-2">
+              {ACTIVITY_LEVELS.map((level) => {
+                const selected = activityLevel === level.value;
+                return (
+                  <button
+                    key={level.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChange({ ...value, activityLevel: level.value })}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors ${
+                      selected
+                        ? 'border-red-500 bg-red-500/10 ring-1 ring-red-500/40 text-white'
+                        : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06] text-zinc-200 hover:text-white'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-semibold">{level.label.split(' (')[0]}</p>
+                      <p className="text-[11px] text-zinc-400">{activitySubtitle(level.value)}</p>
+                    </div>
+                    {selected ? (
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500">
+                        <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
+                      </span>
+                    ) : (
+                      <span className="h-4 w-4 shrink-0 rounded-full border border-white/20" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
             {errors.activity ? <p role="alert" className="text-xs text-red-400">{errors.activity}</p> : null}
           </div>
         </div>
 
-        <div className="sticky-card space-y-4 rounded-xl border border-white/10 bg-[#10131a]/90 p-5 shadow-2xl sm:p-6">
-          <p className="text-xs uppercase tracking-[0.14em] text-zinc-400">Live target preview</p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+        <div className="sticky-card space-y-5 rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 border-t-red-500/40 sm:p-6">
+          <div className="space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Daily target</p>
+            <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+              {goalPillLabel(goal)}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <p className="text-4xl font-black tabular-nums tracking-tight text-white">{formatNumber(calc.calories)}</p>
+            <p className="text-xs text-zinc-400">kcal / day</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
               <p className="text-[11px] text-zinc-400">BMR</p>
-              <p className="text-lg font-black tabular-nums text-white">{Math.round(calc.bmr)}</p>
+              <p className="text-base font-black tabular-nums text-white">{formatNumber(calc.bmr)} kcal</p>
             </div>
-            <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
               <p className="text-[11px] text-zinc-400">TDEE</p>
-              <p className="text-lg font-black tabular-nums text-white">{Math.round(calc.tdee)}</p>
+              <p className="text-base font-black tabular-nums text-white">{formatNumber(calc.tdee)} kcal</p>
             </div>
           </div>
-          <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-            <p className="text-[11px] text-zinc-400">Daily Target kcal</p>
-            <p className="text-2xl font-black tabular-nums text-white">{Math.round(calc.calories)}</p>
+          <div className="space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Macros</p>
+            <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
+              <div className="h-full" style={{ width: `${macroShare(calc.macros.protein)}%`, backgroundColor: '#ef4444' }} />
+              <div className="h-full" style={{ width: `${macroShare(calc.macros.carbs)}%`, backgroundColor: '#818cf8' }} />
+              <div className="h-full" style={{ width: `${macroShare(calc.macros.fats)}%`, backgroundColor: '#f59e0b' }} />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { key: 'protein', label: 'Protein', color: '#ef4444' },
+                { key: 'carbs', label: 'Carbs', color: '#818cf8' },
+                { key: 'fats', label: 'Fats', color: '#f59e0b' },
+              ].map((item) => (
+                <div key={item.key} className="space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} aria-hidden="true" />
+                    <span className="text-[11px] text-zinc-300">{item.label}</span>
+                  </div>
+                  <p className="text-sm font-black tabular-nums text-white">{Math.round(calc.macros[item.key] || 0)}g</p>
+                  <p className="text-[11px] tabular-nums text-zinc-400">
+                    {macroKcal(item.key)} kcal · {macroPercent(item.key)}%
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="space-y-2">
-            {['protein', 'carbs', 'fats'].map((key) => (
-              <div key={key} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-400 capitalize">{key}</span>
-                  <span className="tabular-nums text-white">{Math.round(calc.macros[key])} g</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full bg-red-500" style={{ width: `${Math.min(100, (calc.macros[key] / (calc.macros.protein + calc.macros.carbs + calc.macros.fats || 1)) * 100)}%` }} />
-                </div>
-              </div>
-            ))}
+          <div className="border-t border-white/10 pt-3">
+            <p className="text-[11px] tabular-nums text-zinc-400">
+              Healthy weight range · {rangeLabel}
+            </p>
           </div>
         </div>
       </div>
