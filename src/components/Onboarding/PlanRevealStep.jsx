@@ -103,8 +103,7 @@ export default function PlanRevealStep({
 
       <div className="w-full rounded-2xl border border-white/10 bg-gradient-to-b from-[#151923] to-[#0f1219] p-6 shadow-2xl shadow-black/40 sm:p-8">
         <p className="text-zinc-300">
-          Body stats were skipped, so live targets are using baseline defaults. Set them now for a
-          personalized plan.
+          Body stats were skipped, so your profile is currently blank. Set them anytime from Profile or Calculator to unlock your personalized targets.
         </p>
       </div>
 

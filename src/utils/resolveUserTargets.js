@@ -63,7 +63,10 @@ const buildProfileCalc = (profileData) => {
 
   const weight = toNumber(profileData?.weight?.value, 0);
   const height = toNumber(profileData?.height?.value, 0);
-  if (weight <= 0 || height <= 0) return null;
+  const age = toNumber(profileData?.age, 0);
+  if (weight <= 0 || height <= 0 || age <= 0) return null;
+  const gender = profileData?.gender;
+  if (gender !== 'male' && gender !== 'female') return null;
 
   const calc = calculateAll({
     weight,

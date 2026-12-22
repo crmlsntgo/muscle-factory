@@ -40,7 +40,7 @@ import {
   getUserGoal,
 } from '../services/firestoreService';
 import { formatNumber } from '../utils/formatters';
-import { GOAL_PRESETS } from '../utils/constants';
+import { ACTIVITY_LEVELS, GOAL_PRESETS } from '../utils/constants';
 import { resolveUserTargets, isValidGoalType } from '../utils/resolveUserTargets';
 import HelpTip from '../components/Common/HelpTip';
 import QuickGuideModal from '../components/Common/QuickGuideModal';
@@ -264,13 +264,17 @@ export default function DashboardPage() {
 
       setAllInputs({
         ...DASHBOARD_DEFAULT_INPUTS,
-        weight: clientData?.weight?.value ?? DASHBOARD_DEFAULT_INPUTS.weight,
-        weightUnit: clientData?.weight?.unit ?? DASHBOARD_DEFAULT_INPUTS.weightUnit,
-        height: clientData?.height?.value ?? DASHBOARD_DEFAULT_INPUTS.height,
-        heightUnit: clientData?.height?.unit ?? DASHBOARD_DEFAULT_INPUTS.heightUnit,
-        age: clientData?.age ?? DASHBOARD_DEFAULT_INPUTS.age,
-        gender: clientData?.gender ?? DASHBOARD_DEFAULT_INPUTS.gender,
-        activityLevel: clientData?.activityLevel ?? DASHBOARD_DEFAULT_INPUTS.activityLevel,
+        weight: (clientData?.weight?.value ?? 0) > 0 ? clientData.weight.value : DASHBOARD_DEFAULT_INPUTS.weight,
+        weightUnit: clientData?.weight?.unit && ['kg', 'lb'].includes(clientData.weight.unit) ? clientData.weight.unit : DASHBOARD_DEFAULT_INPUTS.weightUnit,
+        height: (clientData?.height?.value ?? 0) > 0 ? clientData.height.value : DASHBOARD_DEFAULT_INPUTS.height,
+        heightUnit: clientData?.height?.unit && ['cm', 'ft'].includes(clientData.height.unit) ? clientData.height.unit : DASHBOARD_DEFAULT_INPUTS.heightUnit,
+        age: (clientData?.age ?? 0) > 0 ? clientData.age : DASHBOARD_DEFAULT_INPUTS.age,
+        gender:
+          clientData?.gender === 'male' || clientData?.gender === 'female' ? clientData.gender : DASHBOARD_DEFAULT_INPUTS.gender,
+        activityLevel:
+          clientData?.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === clientData.activityLevel)
+            ? clientData.activityLevel
+            : DASHBOARD_DEFAULT_INPUTS.activityLevel,
         goal: isValidGoalType(nextResolved.goalType) ? nextResolved.goalType : DASHBOARD_DEFAULT_INPUTS.goal,
       });
 
@@ -763,7 +767,7 @@ export default function DashboardPage() {
         </div>
       ) : null}
 
-      {!isAdmin && !isClientView && hasGoal && !welcomeDismissed ? (
+      {!isAdmin && !isClientView && !welcomeDismissed ? (
         <Motion.div {...fadeIn(0.02)}>
           <section className="min-w-0 overflow-hidden rounded-2xl border border-border-subtle bg-surface p-5 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">

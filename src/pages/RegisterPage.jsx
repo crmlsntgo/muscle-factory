@@ -124,12 +124,12 @@ export default function RegisterPage() {
       await createUserClient(user.uid, {
         name: cleanedName,
         email: cleanedEmail,
-        gender: 'male',
-        age: 25,
-        height: { value: 170, unit: 'cm' },
-        weight: { value: 70, unit: 'kg' },
-        activityLevel: 'moderate',
-        goal: 'maintain',
+        gender: 'unspecified',
+        age: 0,
+        height: { value: 0, unit: 'cm' },
+        weight: { value: 0, unit: 'kg' },
+        activityLevel: '',
+        goal: '',
         statsConfigured: false,
         onboarding: {
           status: 'pending',

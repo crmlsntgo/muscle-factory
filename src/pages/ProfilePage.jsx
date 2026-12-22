@@ -33,14 +33,14 @@ const toSafeNum = (v) => {
 const initialForm = {
   name: '',
   email: '',
-  gender: 'male',
+  gender: '',
   age: '',
   heightValue: '',
   heightUnit: 'cm',
   weightValue: '',
   weightUnit: 'kg',
-  activityLevel: 'moderate',
-  goal: 'maintain',
+  activityLevel: '',
+  goal: '',
 };
 
 const safeLocalDate = (value) => {
@@ -107,17 +107,29 @@ export default function ProfilePage() {
         setUserClient(userClientData);
         setActiveGoal(goalData || null);
         if (userClientData) {
+          const ageNum = Number(userClientData.age) || 0;
+          const heightNum = Number(userClientData.height?.value) || 0;
+          const weightNum = Number(userClientData.weight?.value) || 0;
+          const genderRaw = userClientData.gender === 'male' || userClientData.gender === 'female' ? userClientData.gender : '';
+          const activityRaw =
+            userClientData.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === userClientData.activityLevel)
+              ? userClientData.activityLevel
+              : '';
+          const goalRaw =
+            userClientData.goal && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, userClientData.goal)
+              ? userClientData.goal
+              : '';
           const loaded = {
             name: userClientData.name || user.displayName || '',
             email: userClientData.email || user.email || '',
-            gender: userClientData.gender || 'male',
-            age: userClientData.age?.toString() || '',
-            heightValue: userClientData.height?.value?.toString() || '',
+            gender: genderRaw,
+            age: ageNum > 0 ? userClientData.age?.toString() || '' : '',
+            heightValue: heightNum > 0 ? userClientData.height?.value?.toString() || '' : '',
             heightUnit: userClientData.height?.unit || 'cm',
-            weightValue: userClientData.weight?.value?.toString() || '',
+            weightValue: weightNum > 0 ? userClientData.weight?.value?.toString() || '' : '',
             weightUnit: userClientData.weight?.unit || 'kg',
-            activityLevel: userClientData.activityLevel || 'moderate',
-            goal: userClientData.goal || 'maintain',
+            activityLevel: activityRaw,
+            goal: goalRaw,
           };
           setForm(loaded);
           setSavedSnapshot(loaded);
@@ -223,6 +235,14 @@ export default function ProfilePage() {
     if (metricErrs.weight) errorsOut.weight = errorsOut.weight || metricErrs.weight;
     if (metricErrs.height) errorsOut.height = errorsOut.height || metricErrs.height;
 
+    const genderValid = form.gender === 'male' || form.gender === 'female';
+    const activityValid = Boolean(form.activityLevel) && ACTIVITY_LEVELS.some((l) => l.value === form.activityLevel);
+    const goalValid = Boolean(form.goal) && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, form.goal);
+    if (!genderValid || !activityValid || !goalValid) {
+      toast.error('Please select gender, activity level, and goal before saving.');
+      return;
+    }
+
     if (Object.values(errorsOut).some((x) => x)) {
       setErrors(errorsOut);
       if (errorsOut.name) nameRef.current?.focus();
@@ -304,27 +324,61 @@ export default function ProfilePage() {
     role === 'super-admin' ? 'SUPER ADMIN' : role === 'admin' ? 'ADMIN' : 'MEMBER';
 
   const baselineInputs = {
-    weight: toSafeNum(form.weightValue) || toSafeNum(savedSnapshot?.weightValue) || 70,
+    weight: toSafeNum(form.weightValue) || toSafeNum(savedSnapshot?.weightValue) || 0,
     weightUnit: form.weightValue ? form.weightUnit : savedSnapshot?.weightUnit || 'kg',
-    height: toSafeNum(form.heightValue) || toSafeNum(savedSnapshot?.heightValue) || 170,
+    height: toSafeNum(form.heightValue) || toSafeNum(savedSnapshot?.heightValue) || 0,
     heightUnit: form.heightValue ? form.heightUnit : savedSnapshot?.heightUnit || 'cm',
-    age: Number(form.age) || Number(savedSnapshot?.age) || 25,
-    gender: form.gender || savedSnapshot?.gender || 'male',
-    activityLevel: form.activityLevel || savedSnapshot?.activityLevel || 'moderate',
-    goal: form.goal || savedSnapshot?.goal || 'maintain',
+    age: Number(form.age) || Number(savedSnapshot?.age) || 0,
+    gender: form.gender || savedSnapshot?.gender || '',
+    activityLevel: form.activityLevel || savedSnapshot?.activityLevel || '',
+    goal: form.goal || savedSnapshot?.goal || '',
   };
-  const baseline = calculateAll(baselineInputs);
+  const hasBaselineStats =
+    baselineInputs.weight > 0 &&
+    baselineInputs.height > 0 &&
+    baselineInputs.age > 0 &&
+    (baselineInputs.gender === 'male' || baselineInputs.gender === 'female') &&
+    Boolean(baselineInputs.activityLevel) &&
+    Boolean(baselineInputs.goal);
+  const baselineRaw = hasBaselineStats ? calculateAll(baselineInputs) : null;
+  const baseline = baselineRaw || {
+    calories: 0,
+    bmr: 0,
+    tdee: 0,
+    macros: { protein: 0, carbs: 0, fats: 0 },
+    surplus: 0,
+    weightKg: 0,
+    heightCm: 0,
+  };
   const savedProfileBaseline = savedSnapshot
-    ? calculateAll({
-        weight: toSafeNum(savedSnapshot.weightValue) || 70,
-        weightUnit: savedSnapshot.weightUnit || 'kg',
-        height: toSafeNum(savedSnapshot.heightValue) || 170,
-        heightUnit: savedSnapshot.heightUnit || 'cm',
-        age: Number(savedSnapshot.age) || 25,
-        gender: savedSnapshot.gender || 'male',
-        activityLevel: savedSnapshot.activityLevel || 'moderate',
-        goal: savedSnapshot.goal || 'maintain',
-      })
+    ? (() => {
+        const w = toSafeNum(savedSnapshot.weightValue) || 0;
+        const h = toSafeNum(savedSnapshot.heightValue) || 0;
+        const a = Number(savedSnapshot.age) || 0;
+        const g = savedSnapshot.gender || '';
+        const act = savedSnapshot.activityLevel || '';
+        const gl = savedSnapshot.goal || '';
+        if (
+          w > 0 &&
+          h > 0 &&
+          a > 0 &&
+          (g === 'male' || g === 'female') &&
+          Boolean(act) &&
+          Boolean(gl)
+        ) {
+          return calculateAll({
+            weight: w,
+            weightUnit: savedSnapshot.weightUnit || 'kg',
+            height: h,
+            heightUnit: savedSnapshot.heightUnit || 'cm',
+            age: a,
+            gender: g,
+            activityLevel: act,
+            goal: gl,
+          });
+        }
+        return null;
+      })()
     : null;
   const goalDocCalories = Number(activeGoal?.targetCalories) || 0;
   const activeGoalIsCalculator =
@@ -580,7 +634,7 @@ export default function ProfilePage() {
             <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-surface-muted px-3 py-2.5 text-xs text-text-secondary">
               <Info size={14} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />
               <span>
-                Showing baseline defaults because body stats were skipped during setup. Update your stats and save to personalize your targets.
+                No body stats saved yet — enter your stats below to personalize your targets.
               </span>
             </div>
           ) : null}
@@ -801,6 +855,7 @@ export default function ProfilePage() {
                     onChange={(e) => handleChange('activityLevel', e.target.value)}
                     className={inputClass}
                   >
+                    <option value="" className="bg-surface text-text-muted">Select activity level</option>
                     {ACTIVITY_LEVELS.map((l) => (
                       <option key={l.value} value={l.value} className="bg-surface text-text-primary">
                         {l.label}

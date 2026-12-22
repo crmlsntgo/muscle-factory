@@ -14,6 +14,7 @@ import {
   updateUserPreferences,
 } from '../services/firestoreService';
 import { calculateAll } from '../utils/calculators';
+import { ACTIVITY_LEVELS, GOAL_PRESETS } from '../utils/constants';
 import DiscoveryStep from '../components/Onboarding/DiscoveryStep';
 import GoalStep from '../components/Onboarding/GoalStep';
 import BodyStatsStep from '../components/Onboarding/BodyStatsStep';
@@ -61,6 +62,24 @@ export default function OnboardingPage() {
         const doc = await getUserClient(user.uid);
         if (doc?.onboarding) setOnboardingDoc(doc.onboarding);
         if (doc?.statsConfigured === true) setStatsConfigured(true);
+        setWizard((prev) => ({
+          ...prev,
+          gender:
+            doc?.gender === 'male' || doc?.gender === 'female' ? doc.gender : prev.gender || 'male',
+          age: (doc?.age ?? 0) > 0 ? doc.age : prev.age || 25,
+          heightValue: (doc?.height?.value ?? 0) > 0 ? doc.height.value : prev.heightValue || 170,
+          heightUnit:
+            doc?.height?.unit === 'cm' || doc?.height?.unit === 'ft' ? doc.height.unit : prev.heightUnit || 'cm',
+          weightValue: (doc?.weight?.value ?? 0) > 0 ? doc.weight.value : prev.weightValue || 70,
+          weightUnit:
+            doc?.weight?.unit === 'kg' || doc?.weight?.unit === 'lb' ? doc.weight.unit : prev.weightUnit || 'kg',
+          activityLevel:
+            doc?.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === doc.activityLevel)
+              ? doc.activityLevel
+              : prev.activityLevel || 'moderate',
+          goal:
+            doc?.goal && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, doc.goal) ? doc.goal : null,
+        }));
       } catch {
         // Ignore load errors.
       }
@@ -137,6 +156,10 @@ export default function OnboardingPage() {
 
   const handleBodyStatsContinue = async (data) => {
     if (!user?.uid) return;
+    if (!wizard.goal) {
+      toast.error('Pick a goal on Step 2 before saving your plan.');
+      return;
+    }
     const ageNum = Number(data.age);
     const heightNum = Number(data.heightValue);
     const weightNum = Number(data.weightValue);
@@ -148,7 +171,7 @@ export default function OnboardingPage() {
       age: ageNum || 25,
       gender: data.gender,
       activityLevel: data.activityLevel,
-      goal: wizard.goal || 'maintain',
+      goal: wizard.goal,
     });
     try {
       await updateUserClient(user?.uid, {
@@ -157,11 +180,11 @@ export default function OnboardingPage() {
         height: { value: heightNum, unit: data.heightUnit },
         weight: { value: weightNum, unit: data.weightUnit },
         activityLevel: data.activityLevel,
-        goal: wizard.goal || 'maintain',
+        goal: wizard.goal,
       });
       await markStatsConfigured(user?.uid);
       await setUserGoal(user?.uid, {
-        goalType: wizard.goal || 'maintain',
+        goalType: wizard.goal,
         targetCalories: Math.round(calc.calories),
         macroSplit: {
           protein: Math.round(calc.macros.protein),
@@ -187,7 +210,7 @@ export default function OnboardingPage() {
           carbs: Math.round(calc.macros.carbs),
           fats: Math.round(calc.macros.fats),
         },
-        goal: wizard.goal || 'maintain',
+        goal: wizard.goal,
       });
       setStep(3);
     } catch {
