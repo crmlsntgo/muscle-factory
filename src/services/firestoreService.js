@@ -16,6 +16,7 @@ import {
   runTransaction,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { updateProfile } from 'firebase/auth';
 import { getVoidableGymLogs, hasOpenGymCheckIn } from '../utils/attendance';
 import {
   calculateRenewalPeriod,
@@ -2304,3 +2305,84 @@ export const getGymLogAuditLogs = async (maxResults = 150) => {
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 };
+
+const nowIso = () => new Date().toISOString();
+
+export const updateUserAccountName = async (uid, name, { isAdmin = false, isSuperAdmin = false } = {}) => {
+  if (!uid || typeof name !== 'string') throw new Error('invalid-account-name');
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 80) throw new Error('invalid-account-name');
+  const payload = { name: trimmed, updatedAt: nowIso() };
+  const userRef = doc(db, 'users', uid);
+  await updateDoc(userRef, payload);
+  try {
+    if (auth.currentUser) await updateProfile(auth.currentUser, { displayName: trimmed });
+  } catch {
+    // Best-effort; Firestore name remains authoritative.
+  }
+  const adminRef = doc(db, 'adminUsers', uid);
+  const adminSnap = await getDoc(adminRef);
+  if (adminSnap.exists() && (isSuperAdmin || isAdmin)) {
+    await updateDoc(adminRef, { uid, name: trimmed, updatedAt: nowIso() });
+  } else if (isSuperAdmin) {
+    const superRef = doc(db, 'superAdmins', uid);
+    const superSnap = await getDoc(superRef);
+    if (superSnap.exists()) {
+      await updateDoc(superRef, { uid, name: trimmed, updatedAt: nowIso() });
+    }
+  }
+  return trimmed;
+};
+
+export const updateUserPreferences = async (uid, preferences) => {
+  if (!uid || !preferences || typeof preferences !== 'object') throw new Error('invalid-preferences');
+  const userRef = doc(db, 'users', uid);
+  const userSnap = await getDoc(userRef);
+  const existing = userSnap.exists() ? userSnap.data()?.preferences : null;
+  const merged =
+    existing && typeof existing === 'object' ? { ...existing, ...preferences } : { ...preferences };
+  await updateDoc(userRef, { preferences: merged, updatedAt: nowIso() });
+  return true;
+};
+
+export const getStaffAccounts = async () => {
+  const [superSnap, adminSnap] = await Promise.all([
+    getDocs(collection(db, 'superAdmins')),
+    getDocs(collection(db, 'adminUsers')),
+  ]);
+  return {
+    owners: superSnap.docs.map((d) => ({ uid: d.id, ...d.data() })),
+    managers: adminSnap.docs.map((d) => ({ uid: d.id, ...d.data() })),
+  };
+};
+
+export const grantAdminRole = async ({ uid, name, email }) => {
+  if (!uid) throw new Error('invalid-manager');
+  const ref = doc(db, 'adminUsers', uid);
+  const payload = {
+    uid,
+    name: typeof name === 'string' ? name.trim() : null,
+    email: typeof email === 'string' ? email.trim().toLowerCase() : null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(ref, payload);
+  return { uid };
+};
+
+export const revokeAdminRole = async (uid) => {
+  if (!uid) throw new Error('invalid-manager');
+  const ref = doc(db, 'adminUsers', uid);
+  await deleteDoc(ref);
+  return true;
+};
+
+export const findUserByEmail = async (email) => {
+  if (typeof email !== 'string' || !email.trim()) throw new Error('invalid-email');
+  const normalized = email.trim().toLowerCase();
+  const q = query(collection(db, 'users'), where('email', '==', normalized), limit(5));
+  const snap = await getDocs(q);
+  const matches = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+  return matches.length ? matches[0] : null;
+};
+

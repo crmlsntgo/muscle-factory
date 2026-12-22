@@ -23,6 +23,7 @@ import NutritionPage from './pages/NutritionPage';
 import FoodLogPage from './pages/FoodLogPage';
 import ClientPage from './pages/ClientPage';
 import ProfilePage from './pages/ProfilePage';
+import SettingsPage from './pages/SettingsPage';
 import MembershipPage from './pages/MembershipPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import GymLogsPage from './pages/GymLogsPage';
@@ -161,6 +162,14 @@ export default function App() {
                   }
                 />
                 <Route path="/profile" element={<ProfilePage />} />
+                <Route
+                  path="/settings"
+                  element={
+                    <ProtectedRoute>
+                      <SettingsPage />
+                    </ProtectedRoute>
+                  }
+                />
               </Route>
 
               {/* Catch-all */}

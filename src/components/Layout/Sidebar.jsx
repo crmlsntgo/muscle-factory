@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+import { Lock, Settings } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useActiveUser } from '../../context/useActiveUser';
 import { useLockdown } from '../../context/useLockdown';
@@ -325,6 +325,16 @@ export default function Sidebar() {
                 >
                   <FaUserCircle className="text-accent shrink-0" />
                   <span>Profile</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/settings')}
+                  className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors text-left"
+                  role="menuitem"
+                >
+                  <Settings size={16} className="text-accent shrink-0" aria-hidden="true" />
+                  <span>Settings</span>
                 </button>
 
                 {isAdmin && (
