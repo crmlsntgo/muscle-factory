@@ -10,7 +10,8 @@ import {
   sendPasswordResetEmail,
   updatePassword,
 } from 'firebase/auth';
-import { auth } from '../../services/firebase';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../../services/firebase';
 import PasswordRequirements from '../Common/PasswordRequirements';
 import { evaluatePassword } from '../../utils/validators';
 
@@ -205,6 +206,14 @@ export default function SecurityTab() {
           localStorage.removeItem(cooldownStorageKey(user?.uid || ''));
         } catch {
           // Ignore storage errors.
+        }
+        try {
+          await updateDoc(doc(db, 'users', user?.uid || ''), {
+            emailVerified: true,
+            emailVerifiedAt: serverTimestamp(),
+          });
+        } catch {
+          // Best-effort client-synced flag.
         }
         try {
           await refreshAccountName();

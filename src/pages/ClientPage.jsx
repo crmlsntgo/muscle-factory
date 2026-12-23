@@ -10,6 +10,7 @@ import {
   archiveClient,
   restoreClient,
   linkClientToAccount,
+  findVerifiedUserByEmail,
 } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { validateAlphabeticName, validateClientInputs, validateEmail } from '../utils/validators';
@@ -20,7 +21,7 @@ import { useTheme } from '../context/useTheme';
 import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
 import {
   Archive, ArchiveRestore, ArrowLeftRight, ArrowUp, ArrowUpDown, ArrowDown,
-  Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flame, LayoutGrid, Link2,
+  Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flame, LayoutGrid, Link2,
   List, Pencil, Plus, RotateCcw, Search, ShieldCheck, UserCheck, Users, X,
 } from 'lucide-react';
 
@@ -30,6 +31,16 @@ const CTRL_CHAR_CODES = [
 const CTRL_CHARS_RE = new RegExp(`[${CTRL_CHAR_CODES.map((c) => `\\x${c.toString(16).padStart(2, '0')}`).join('')}]`, 'g');
 
 const stripControlChars = (value) => value.replace(CTRL_CHARS_RE, '').replace(/[\r\n]/g, '');
+
+const emailHasStats = (match) =>
+  Boolean(
+    match &&
+      match.statsConfigured !== false &&
+      (match.gender === 'male' || match.gender === 'female') &&
+      Number(match.age) > 0 &&
+      Number(match.weight?.value) > 0 &&
+      Number(match.height?.value) > 0
+  );
 
 const toSafeNum = (v) => {
   const n = Number(v);
@@ -194,8 +205,28 @@ const [statusFilter, setStatusFilter] = useState('all');
   const ageRef = useRef(null);
   const weightRef = useRef(null);
   const heightRef = useRef(null);
+  const lookupTimerRef = useRef(null);
+  const lookupCounterRef = useRef(0);
+  const [lookupStatus, setLookupStatus] = useState('idle');
+  const [lookupMatch, setLookupMatch] = useState(null);
+  const [autoFillSnapshot, setAutoFillSnapshot] = useState(null);
+  const [autoFilled, setAutoFilled] = useState(false);
+  const formRef = useRef(null);
+
+  const clearLookup = useCallback(() => {
+    if (lookupTimerRef.current) {
+      clearTimeout(lookupTimerRef.current);
+      lookupTimerRef.current = null;
+    }
+    lookupCounterRef.current += 1;
+    setLookupStatus('idle');
+    setLookupMatch(null);
+    setAutoFillSnapshot(null);
+    setAutoFilled(false);
+  }, []);
 
   const resetForm = useCallback(() => {
+    clearLookup();
     setForm({
       name: '',
       email: '',
@@ -212,7 +243,16 @@ const [statusFilter, setStatusFilter] = useState('all');
     setEmailError('');
     setFormErrors({ name: '', email: '', age: '', weight: '', height: '', goal: '' });
     setEditingClient(null);
-  }, []);
+  }, [clearLookup]);
+
+  const handleUndoAutoFill = () => {
+    if (!autoFillSnapshot) return;
+    setForm(autoFillSnapshot);
+    setAutoFillSnapshot(null);
+    setAutoFilled(false);
+    setFormErrors({ name: '', email: '', age: '', weight: '', height: '', goal: '' });
+    setNameError('');
+  };
 
   const handleOpenModal = () => {
     setShowModal(true);
@@ -229,6 +269,10 @@ const [statusFilter, setStatusFilter] = useState('all');
       previouslyFocusedRef.current.focus();
     }
   }, [resetForm]);
+
+  useEffect(() => {
+    formRef.current = form;
+  }, [form]);
 
   // Focus management & scroll lock for modal
   useEffect(() => {
@@ -285,6 +329,116 @@ const [statusFilter, setStatusFilter] = useState('all');
     };
   }, [showModal, saving, handleCloseModal]);
 
+  useEffect(() => {
+    if (!showModal || editingClient) {
+      return undefined;
+    }
+    const trimmed = form.email.trim();
+    if (!trimmed || !validateEmail(trimmed)) {
+      return undefined;
+    }
+    const normalized = trimmed.toLowerCase();
+    const alreadyInRoster = clients.some(
+      (c) => (c.email || '').trim().toLowerCase() === normalized
+    );
+    if (alreadyInRoster) {
+      setLookupStatus('rosterDuplicate');
+      setLookupMatch(null);
+      setAutoFilled(false);
+      setAutoFillSnapshot(null);
+      return undefined;
+    }
+    setLookupStatus('checking');
+    lookupCounterRef.current += 1;
+    const seq = lookupCounterRef.current;
+    lookupTimerRef.current = setTimeout(async () => {
+      try {
+        if (seq !== lookupCounterRef.current) return;
+        const result = await findVerifiedUserByEmail(trimmed);
+        if (seq !== lookupCounterRef.current) return;
+        if (result.error || !result.found) {
+          setLookupStatus('idle');
+          setLookupMatch(null);
+          setAutoFilled(false);
+          setAutoFillSnapshot(null);
+          return;
+        }
+        if (result.ambiguous) {
+          setLookupStatus('ambiguous');
+          setLookupMatch({ ambiguous: true });
+          setAutoFilled(false);
+          setAutoFillSnapshot(null);
+          return;
+        }
+        if (!result.verified) {
+          setLookupStatus('unverified');
+          setLookupMatch({ found: true, verified: false });
+          setAutoFilled(false);
+          setAutoFillSnapshot(null);
+          return;
+        }
+        const snapshot = { ...formRef.current };
+        setAutoFillSnapshot(snapshot);
+        const next = { ...snapshot };
+        if (typeof result.name === 'string' && result.name.trim()) {
+          const safeName = stripControlChars(result.name.trim()).slice(0, 80);
+          next.name = safeName;
+          const nameErr =
+            safeName.trim() && !validateAlphabeticName(safeName.trim()) ? 'Name must contain letters only' : '';
+          setNameError(nameErr);
+        }
+        if (result.gender === 'male' || result.gender === 'female') next.gender = result.gender;
+        if (Number(result.age) > 0) next.age = String(Math.round(Number(result.age)));
+        if (Number(result.weight?.value) > 0) {
+          next.weightValue = String(result.weight.value);
+          if (result.weight.unit === 'lb' || result.weight.unit === 'kg') next.weightUnit = result.weight.unit;
+        }
+        if (Number(result.height?.value) > 0) {
+          next.heightValue = String(result.height.value);
+          if (result.height.unit === 'cm' || result.height.unit === 'ft') next.heightUnit = result.height.unit;
+        }
+        if (result.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === result.activityLevel)) {
+          next.activityLevel = result.activityLevel;
+        }
+        if (result.goal && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, result.goal)) {
+          next.goal = result.goal;
+        }
+        next.email = snapshot.email;
+        setForm(next);
+        setAutoFilled(true);
+        setLookupMatch(result);
+        setLookupStatus('verified');
+        setFormErrors((prev) => {
+          const nextErr = { ...prev };
+          const changed = ['name', 'age', 'weightValue', 'heightValue', 'goal'].filter(
+            (key) => snapshot[key] !== next[key]
+          );
+          if (changed.includes('name')) nextErr.name = '';
+          if (changed.includes('age')) nextErr.age = '';
+          if (changed.includes('weightValue')) nextErr.weight = '';
+          if (changed.includes('heightValue')) nextErr.height = '';
+          if (changed.includes('goal')) nextErr.goal = '';
+          return nextErr;
+        });
+      } catch {
+        setLookupStatus('idle');
+        setLookupMatch(null);
+        setAutoFilled(false);
+        setAutoFillSnapshot(null);
+      }
+    }, 400);
+    return () => {
+      if (lookupTimerRef.current) {
+        clearTimeout(lookupTimerRef.current);
+        lookupTimerRef.current = null;
+      }
+      lookupCounterRef.current += 1;
+      setLookupStatus('idle');
+      setLookupMatch(null);
+      setAutoFillSnapshot(null);
+      setAutoFilled(false);
+    };
+  }, [form.email, showModal, editingClient, clients, clearLookup]);
   // Detail drawer Escape & scroll lock
   useEffect(() => {
     if (!drawerClient || showModal) return;
@@ -493,6 +647,9 @@ const [statusFilter, setStatusFilter] = useState('all');
         setEmailError('A client with this email already exists.');
         setFormErrors((prev) => ({ ...prev, email: 'A client with this email already exists.' }));
         toast.error('A client with this email already exists.');
+      } else if (err?.code === 'ambiguous-account-link') {
+        setEmailError('Multiple accounts match this email — enter details manually.');
+        setFormErrors((prev) => ({ ...prev, email: 'Multiple accounts match this email — enter details manually.' }));
       } else {
         toast.error('Failed to save client');
       }
@@ -1707,9 +1864,36 @@ const [statusFilter, setStatusFilter] = useState('all');
 
                 {/* Email */}
                 <div>
-                  <label htmlFor="client-email" className="block text-sm text-text-secondary mb-1">
-                    Email {editingClient ? <span className="text-danger" aria-hidden="true">*</span> : null}
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <label htmlFor="client-email" className="block text-sm text-text-secondary">
+                      Email {editingClient ? <span className="text-danger" aria-hidden="true">*</span> : null}
+                    </label>
+                    {lookupStatus === 'checking' ? (
+                      <span className="text-xs text-text-muted">Checking…</span>
+                    ) : null}
+                    {lookupStatus === 'rosterDuplicate' ? (
+                      <span
+                        className="inline-flex items-center rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.1)] px-2 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400"
+                        title="Already in roster — saving will report a duplicate."
+                      >
+                        Already in roster
+                      </span>
+                    ) : null}
+                    {lookupStatus === 'ambiguous' ? (
+                      <span
+                        className="inline-flex items-center rounded-full border border-amber-500/30 bg-[rgba(245,158,11,0.1)] px-2 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400"
+                        title="Multiple accounts match this email — enter details manually."
+                      >
+                        Multiple accounts
+                      </span>
+                    ) : null}
+                    {lookupStatus === 'verified' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(16,185,129,0.14)] px-2 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        Verified
+                      </span>
+                    ) : null}
+                  </div>
                   <input
                     ref={emailRef}
                     id="client-email"
@@ -1727,6 +1911,31 @@ const [statusFilter, setStatusFilter] = useState('all');
                   />
                   {(emailError || formErrors.email) ? (
                     <p id="email-error" className="mt-1 text-xs text-danger" role="alert">{emailError || formErrors.email}</p>
+                  ) : null}
+                  {lookupStatus === 'rosterDuplicate' ? (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">Already in roster — saving will report a duplicate.</p>
+                  ) : null}
+                  {lookupStatus === 'ambiguous' ? (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">Multiple accounts match this email — enter details manually.</p>
+                  ) : null}
+                  {lookupStatus === 'unverified' ? (
+                    <p className="mt-1 text-xs text-text-muted">Account not yet verified — enter details manually.</p>
+                  ) : null}
+                  {lookupStatus === 'verified' && autoFilled && lookupMatch && !lookupMatch.ambiguous && lookupMatch.verified && emailHasStats(lookupMatch) ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-text-muted">Matched verified member — profile stats auto-filled (still editable).</p>
+                      <button
+                        type="button"
+                        onClick={handleUndoAutoFill}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border-default px-2 py-0.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <RotateCcw size={12} aria-hidden="true" />
+                        Undo
+                      </button>
+                    </div>
+                  ) : null}
+                  {lookupStatus === 'verified' && autoFilled && lookupMatch && !lookupMatch.ambiguous && lookupMatch.verified && !emailHasStats(lookupMatch) ? (
+                    <p className="mt-1 text-xs text-text-muted">Verified member — body stats haven&apos;t been set yet.</p>
                   ) : null}
                 </div>
 

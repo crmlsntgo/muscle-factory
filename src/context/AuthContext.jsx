@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth } from '../services/firebase';
 import { db } from '../services/firebase';
 
@@ -53,6 +53,27 @@ export function AuthProvider({ children }) {
     setAccountName(nextName);
     return nextName;
   };
+
+  useEffect(() => {
+    const syncEmailVerified = async () => {
+      const current = auth.currentUser;
+      if (!current?.uid || current.emailVerified !== true) return;
+      try {
+        const userRef = doc(db, 'users', current.uid);
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) return;
+        const data = snap.data() || {};
+        if (data.emailVerified === true) return;
+        await updateDoc(userRef, {
+          emailVerified: true,
+          emailVerifiedAt: serverTimestamp(),
+        });
+      } catch {
+        // Best-effort client-synced flag; never crash login.
+      }
+    };
+    syncEmailVerified();
+  }, [user?.uid]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {

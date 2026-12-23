@@ -2386,6 +2386,52 @@ export const findUserByEmail = async (email) => {
   return matches.length ? matches[0] : null;
 };
 
+export const findVerifiedUserByEmail = async (rawEmail) => {
+  const empty = { found: false, verified: false };
+  try {
+    if (typeof rawEmail !== 'string') return { ...empty, error: false };
+    const trimmed = rawEmail.trim();
+    if (!trimmed) return { ...empty, error: false };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return { ...empty, error: false };
+    const candidates = toEmailCandidates(trimmed);
+    const seen = new Map();
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        const q = query(collection(db, 'users'), where('email', '==', candidate), limit(20));
+        const snap = await getDocs(q);
+        snap.docs.forEach((d) => {
+          if (!seen.has(d.id)) seen.set(d.id, { uid: d.id, ...d.data() });
+        });
+      } catch {
+        return { found: false, verified: false, error: true };
+      }
+    }
+    const matches = Array.from(seen.values());
+    if (matches.length === 0) return { found: false, verified: false, error: false };
+    if (matches.length > 1) return { found: true, ambiguous: true, verified: false, error: false };
+    const data = matches[0];
+    if (data.emailVerified !== true) return { found: true, verified: false, error: false };
+    return {
+      found: true,
+      verified: true,
+      error: false,
+      uid: data.uid,
+      name: data.name,
+      email: data.email,
+      gender: data.gender,
+      age: data.age,
+      height: data.height,
+      weight: data.weight,
+      activityLevel: data.activityLevel,
+      goal: data.goal,
+      statsConfigured: data.statsConfigured,
+    };
+  } catch {
+    return { found: false, verified: false, error: true };
+  }
+};
+
 export const markStatsConfigured = async (uid) => {
   if (!uid) return false;
   try {
