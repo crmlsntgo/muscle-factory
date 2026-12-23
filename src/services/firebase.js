@@ -30,4 +30,20 @@ if (typeof window !== 'undefined' && appCheckSiteKey) {
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+export const buildActionCodeSettings = (path = '/login') => {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://muscle-factory.vercel.app';
+  if (typeof window !== 'undefined' && !window.location?.origin) {
+    if (import.meta.env?.DEV) console.warn('[auth] Missing window origin; using fallback continue URL origin');
+  }
+  const safePath = path.startsWith('/') ? path : `/${path}`;
+  return {
+    url: `${origin}${safePath}`,
+    handleCodeInApp: false,
+  };
+};
+
 export default app;

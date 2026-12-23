@@ -11,7 +11,7 @@ import {
   updatePassword,
 } from 'firebase/auth';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { auth, db } from '../../services/firebase';
+import { auth, db, buildActionCodeSettings } from '../../services/firebase';
 import PasswordRequirements from '../Common/PasswordRequirements';
 import { evaluatePassword } from '../../utils/validators';
 
@@ -171,7 +171,7 @@ export default function SecurityTab() {
     setVerifying(true);
     setVerifyMessage('');
     try {
-      await sendEmailVerification(auth.currentUser);
+      await sendEmailVerification(auth.currentUser, buildActionCodeSettings('/settings?tab=security'));
       const next = startCooldown(SEND_COOLDOWN_MS);
       const sec = Math.max(0, Math.ceil((next - Date.now()) / 1000));
       setVerifyMessage(
@@ -187,6 +187,9 @@ export default function SecurityTab() {
         );
         toast('Too many requests — please wait before requesting another email.');
         return;
+      }
+      if (err?.code === 'auth/unauthorized-continue-uri' && import.meta.env?.DEV) {
+        console.warn('[auth] Unauthorized continue URI for verification:', err);
       }
       toast.error('Failed to send verification email');
     } finally {
@@ -238,9 +241,12 @@ export default function SecurityTab() {
   const handleSendReset = async () => {
     if (!user?.email) return;
     try {
-      await sendPasswordResetEmail(auth, user.email);
+      await sendPasswordResetEmail(auth, user.email, buildActionCodeSettings('/login'));
       toast.success('Password reset email sent');
-    } catch {
+    } catch (err) {
+      if (err?.code === 'auth/unauthorized-continue-uri' && import.meta.env?.DEV) {
+        console.warn('[auth] Unauthorized continue URI for password reset:', err);
+      }
       toast.error('Failed to send password reset email');
     }
   };

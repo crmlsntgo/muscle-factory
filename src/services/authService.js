@@ -8,7 +8,7 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { auth } from './firebase';
+import { auth, buildActionCodeSettings } from './firebase';
 
 const THEME_STORAGE_KEY = 'mf_theme_mode';
 
@@ -63,5 +63,14 @@ export const logoutUser = async () => {
 };
 
 export const sendPasswordReset = async (email) => {
-  await sendPasswordResetEmail(auth, email);
+  try {
+    await sendPasswordResetEmail(auth, email, buildActionCodeSettings('/login'));
+  } catch (err) {
+    if (err?.code === 'auth/unauthorized-continue-uri') {
+      if (import.meta.env?.DEV) {
+        console.warn('[auth] Unauthorized continue URI for password reset:', err);
+      }
+    }
+    throw err;
+  }
 };
