@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck } from 'lucide-react';
 import { auth } from '../services/firebase';
 import { updateUserClient } from '../services/firestoreService';
 import { serverTimestamp } from 'firebase/firestore';
@@ -33,11 +33,16 @@ const safeContinueUrl = (raw) => {
   try {
     const resolved = new URL(trimmed, window.location.origin);
     if (resolved.origin !== window.location.origin) return null;
-    if (/^\/\//.test(trimmed)) return null;
     return trimmed;
   } catch {
     return null;
   }
+};
+
+const MODE_EYEBROW = {
+  verifyEmail: 'Email Verification',
+  resetPassword: 'Password Reset',
+  recoverEmail: 'Account Recovery',
 };
 
 export default function AuthActionPage() {
@@ -75,9 +80,7 @@ export default function AuthActionPage() {
           const info = await checkActionCode(auth, oobCode);
           if (!mountedRef.current) return;
           const data = info.data || {};
-          setEmail(
-            typeof data.email === 'string' && data.email ? data.email : (info.email || '')
-          );
+          setEmail(typeof data.email === 'string' && data.email ? data.email : (info.email || ''));
           setStatus('verifyReady');
         } catch (err) {
           if (!mountedRef.current) return;
@@ -112,9 +115,7 @@ export default function AuthActionPage() {
           const info = await checkActionCode(auth, oobCode);
           if (!mountedRef.current) return;
           const data = info.data || {};
-          setEmail(
-            typeof data.email === 'string' && data.email ? data.email : (info.email || '')
-          );
+          setEmail(typeof data.email === 'string' && data.email ? data.email : (info.email || ''));
           setStatus('actionReady');
         } catch (err) {
           if (!mountedRef.current) return;
@@ -231,31 +232,51 @@ export default function AuthActionPage() {
   const continuePath = safeContinueUrl(continueUrlParam);
   const signedIn = Boolean(auth.currentUser);
 
-  const renderFooterButton = () => {
+  const eyebrow = MODE_EYEBROW[mode] || 'Account Security';
+
+  const stateIcon = () => {
+    if (status === 'verifyReady' || status === 'verifyLoading') return { icon: MailCheck, color: 'text-red-400 bg-white/10' };
+    if (status === 'resetReady' || status === 'resetLoading') return { icon: KeyRound, color: 'text-red-500 bg-[rgba(239,68,68,0.1)]' };
+    if (status === 'actionReady') return { icon: MailCheck, color: 'text-red-400 bg-white/10' };
     if (status === 'verifySuccess' || status === 'resetSuccess' || status === 'recoverSuccess' || status === 'actionSuccess') {
+      return { icon: ShieldCheck, color: 'text-emerald-500 bg-[rgba(16,185,129,0.12)]' };
+    }
+    return { icon: AlertTriangle, color: 'text-red-500 bg-[rgba(239,68,68,0.12)]' };
+  };
+
+  const iconMeta = stateIcon();
+  const IconComponent = iconMeta.icon;
+
+  const renderFooterButton = () => {
+    if (
+      status === 'verifySuccess' ||
+      status === 'resetSuccess' ||
+      status === 'recoverSuccess' ||
+      status === 'actionSuccess'
+    ) {
       if (signedIn && continuePath) {
         return (
-          <button type="button" onClick={() => navigate(continuePath)} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
+          <button type="button" onClick={() => navigate(continuePath)} className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
             Continue
           </button>
         );
       }
       if (signedIn) {
         return (
-          <button type="button" onClick={() => navigate('/settings')} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
+          <button type="button" onClick={() => navigate('/settings')} className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
             Go to Settings
           </button>
         );
       }
       return (
-        <button type="button" onClick={() => navigate('/login')} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
+        <button type="button" onClick={() => navigate('/login')} className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
           Sign In
         </button>
       );
     }
     if (status === 'invalid' || status === 'error') {
       return (
-        <button type="button" onClick={() => navigate(signedIn ? '/' : '/login')} className="w-full rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-zinc-300 transition-colors hover:border-white/40 hover:text-white disabled:opacity-50">
+        <button type="button" onClick={() => navigate(signedIn ? '/' : '/login')} className="mx-auto w-full max-w-xs rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-zinc-300 transition-colors hover:border-white/40 hover:text-white disabled:opacity-50">
           Back to {signedIn ? 'Dashboard' : 'Sign In'}
         </button>
       );
@@ -263,7 +284,7 @@ export default function AuthActionPage() {
     return null;
   };
 
-  if (status === 'loading' || status === 'verifyLoading') {
+  if (status === 'loading' || status === 'verifyLoading' || status === 'resetLoading' || status === 'actionLoading') {
     return (
       <div className="auth-page flex min-h-screen items-center justify-center">
         <p className="text-sm text-zinc-400">Loading…</p>
@@ -274,16 +295,22 @@ export default function AuthActionPage() {
   return (
     <div className="auth-page flex min-h-screen items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
-        <div className="mb-6 text-center">
+        <div className="mb-5 text-center">
           <p className="text-lg font-black tracking-tight text-white">Muscle Factory</p>
-          <p className="mt-1 text-xs text-zinc-400 uppercase tracking-[0.2em]">Auth Action</p>
+          <p className="mt-1 text-[11px] uppercase tracking-[0.22em] text-zinc-400">{eyebrow}</p>
         </div>
 
-        <div className="auth-form space-y-5">
+        <div className="auth-form border-white/10 text-center space-y-5">
+          <div className="flex justify-center">
+            <span className={`inline-flex h-11 w-11 items-center justify-center rounded-full ${iconMeta.color}`} aria-hidden="true">
+              <IconComponent size={20} />
+            </span>
+          </div>
+
           <div className="auth-form-header">
             <h2 className="text-lg">
               {status === 'verifyReady' ? 'Verify your email'
-              : status === 'resetReady' || status === 'resetLoading' ? 'Reset password'
+              : status === 'resetReady' ? 'Reset password'
               : status === 'recoverSuccess' ? 'Email restored'
               : status === 'resetSuccess' ? 'Password updated'
               : status === 'verifySuccess' ? 'Email verified!'
@@ -292,8 +319,15 @@ export default function AuthActionPage() {
               : status === 'error' ? 'Action failed'
               : 'Confirm action'}
             </h2>
-            {email ? <p className="mt-1 text-sm text-zinc-300">{email}</p> : null}
           </div>
+
+          {email ? (
+            <div className="flex justify-center">
+              <span className="inline-flex rounded-full bg-white/5 border border-white/10 px-3 py-1 text-xs font-medium text-slate-200 break-all">
+                {email}
+              </span>
+            </div>
+          ) : null}
 
           {status === 'invalid' ? (
             <p role="alert" className="text-sm text-red-400">Invalid or incomplete verification link</p>
@@ -309,7 +343,7 @@ export default function AuthActionPage() {
                 type="button"
                 disabled={submitting}
                 onClick={handleVerifyEmail}
-                className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
+                className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
               >
                 {submitting ? 'Verifying…' : 'Verify My Email'}
               </button>
@@ -354,14 +388,10 @@ export default function AuthActionPage() {
                   {showConfirm ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                 </button>
               </div>
-              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
+              <button type="submit" disabled={submitting} className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50">
                 {submitting ? 'Resetting…' : 'Set new password'}
               </button>
             </form>
-          ) : null}
-
-          {status === 'resetLoading' ? (
-            <p className="text-sm text-zinc-400">Checking reset link…</p>
           ) : null}
 
           {status === 'actionReady' && mode === 'recoverEmail' ? (
@@ -373,7 +403,7 @@ export default function AuthActionPage() {
                 type="button"
                 disabled={submitting}
                 onClick={handleRecoverEmail}
-                className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
+                className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
               >
                 {submitting ? 'Applying…' : 'Restore email'}
               </button>
@@ -389,7 +419,7 @@ export default function AuthActionPage() {
                 type="button"
                 disabled={submitting}
                 onClick={handleUnsupportedAction}
-                className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
+                className="mx-auto w-full max-w-xs rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
               >
                 {submitting ? 'Applying…' : 'Apply action'}
               </button>
@@ -405,7 +435,7 @@ export default function AuthActionPage() {
                 type="button"
                 disabled={submitting || !oobCode}
                 onClick={handleUnsupportedAction}
-                className="w-full rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-zinc-300 transition-colors hover:border-white/40 hover:text-white disabled:opacity-50"
+                className="mx-auto w-full max-w-xs rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-zinc-300 transition-colors hover:border-white/40 hover:text-white disabled:opacity-50"
               >
                 Apply action anyway
               </button>
@@ -413,42 +443,42 @@ export default function AuthActionPage() {
           ) : null}
 
           {status === 'verifySuccess' ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
-                <ShieldCheck size={16} aria-hidden="true" />
-                Email verified!
-              </div>
+            <div className="mx-auto flex max-w-xs items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
+              <ShieldCheck size={16} aria-hidden="true" />
+              Email verified!
             </div>
           ) : null}
           {status === 'resetSuccess' ? (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
-                Password updated — sign in with your new password.
-              </div>
+            <div className="mx-auto max-w-xs rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
+              Password updated — sign in with your new password.
             </div>
           ) : null}
           {status === 'recoverSuccess' ? (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
-                Previous email restored.
-              </div>
+            <div className="mx-auto max-w-xs rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
+              Previous email restored.
             </div>
           ) : null}
           {status === 'actionSuccess' ? (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
-                Action completed.
-              </div>
+            <div className="mx-auto max-w-xs rounded-xl border border-emerald-500/30 bg-[rgba(16,185,129,0.1)] px-3 py-2 text-sm text-emerald-400">
+              Action completed.
             </div>
           ) : null}
 
-          {status === 'resetReady' && email ? (
-            <p className="text-xs text-zinc-400">
-              Resetting password for <span className="font-medium text-zinc-200">{email}</span>
-            </p>
-          ) : null}
+          <div className="pt-3">{renderFooterButton()}</div>
 
-          <div className="pt-2">{renderFooterButton()}</div>
+          <p className="text-[11px] text-zinc-400">
+            Didn&apos;t request this? You can safely ignore this email.
+          </p>
+        </div>
+
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={() => navigate('/login')}
+            className="text-xs font-medium text-zinc-400 transition-colors hover:text-white"
+          >
+            Back to Sign In
+          </button>
         </div>
       </div>
     </div>
