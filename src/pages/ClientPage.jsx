@@ -19,12 +19,13 @@ import { validateAlphabeticName, validateClientInputs, validateEmail } from '../
 import { kgToLb, lbToKg, cmToFt, ftToCm, calculateAll } from '../utils/calculators';
 import { computeClientProfileDiff } from '../utils/clientSync';
 import ConfirmModal from '../components/Common/ConfirmModal';
+import FilterSelect from '../components/Common/FilterSelect';
 import toast from 'react-hot-toast';
 import { useTheme } from '../context/useTheme';
 import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/react';
 import {
   Archive, ArchiveRestore, ArrowLeftRight, ArrowUp, ArrowUpDown, ArrowDown,
-  Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flame, LayoutGrid, Link2,
+  Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Filter, Flame, LayoutGrid, Link2,
   List, Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, UserCheck, Users, X,
 } from 'lucide-react';
 
@@ -998,6 +999,20 @@ const [statusFilter, setStatusFilter] = useState('all');
     return map;
   }, [clients, linkedProfilesById]);
 
+  const hasActiveFilters =
+    Boolean(searchTerm) ||
+    statusFilter !== 'all' ||
+    goalFilter !== 'all' ||
+    linkFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setGoalFilter('all');
+    setLinkFilter('all');
+    setCurrentPage(1);
+  };
+
   const modalPreview = useMemo(() => {
     const targets = computeClientTargets({
       age: form.age,
@@ -1167,37 +1182,9 @@ const [statusFilter, setStatusFilter] = useState('all');
       </Motion.div>
 
       <Motion.div {...fadeIn(0.08)}>
-        <div className="rounded-2xl bg-surface border border-border-subtle p-4 shadow-sm space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary" size={20} aria-hidden="true" />
-              <input
-                type="text"
-                aria-label="Search clients"
-                placeholder="Search by name or email..."
-                maxLength={80}
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
-                  setCurrentPage(1);
-                }}
-                className="w-full pl-12 pr-12 py-3 rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/15"
-              />
-              {searchTerm ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setSearchTerm('');
-                    setCurrentPage(1);
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-text-muted hover:text-text-primary"
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <div className="inline-flex rounded-lg bg-surface-muted p-1 border border-border-subtle">
+        <section className="rounded-2xl bg-surface border border-border-subtle p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-1 flex-nowrap overflow-x-auto max-w-full rounded-xl bg-surface-muted p-1 border border-border-subtle">
               {['all', 'active', 'archived'].map((status) => {
                 const counts = status === 'all' ? clients.length : status === 'active' ? activeCount : archivedCount;
                 return (
@@ -1210,7 +1197,7 @@ const [statusFilter, setStatusFilter] = useState('all');
                       setStatusFilter(status);
                       setCurrentPage(1);
                     }}
-                    className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`shrink-0 whitespace-nowrap leading-normal rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
                       statusFilter === status
                         ? 'bg-red-600 text-white shadow-sm'
                         : 'text-text-secondary hover:text-text-primary'
@@ -1221,67 +1208,86 @@ const [statusFilter, setStatusFilter] = useState('all');
                 );
               })}
             </div>
+            <span className="shrink-0 self-start lg:self-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums border-border-subtle bg-surface-muted text-text-secondary">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Clients · {activeCount} active
+            </span>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Filter by goal"
-                value={goalFilter}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" size={15} aria-hidden="true" />
+              <input
+                type="text"
+                aria-label="Search clients"
+                placeholder="Search by name or email..."
+                maxLength={80}
+                value={searchTerm}
                 onChange={(e) => {
-                  setGoalFilter(e.target.value);
+                  setSearchTerm(stripControlChars(e.target.value).slice(0, 80));
                   setCurrentPage(1);
                 }}
-                className="rounded-lg border border-border-default bg-surface px-3 py-2 text-xs font-medium text-text-primary"
-              >
-                <option value="all" className="bg-surface text-text-primary">All Goals</option>
-                {Object.entries(GOAL_PRESETS).map(([key, g]) => (
-                  <option key={key} value={key} className="bg-surface text-text-primary">{g.label}</option>
-                ))}
-              </select>
-              <div className="inline-flex rounded-lg border border-border-subtle bg-surface-muted p-1">
-                {['all', 'linked', 'unlinked'].map((link) => (
-                  <button
-                    key={link}
-                    type="button"
-                    aria-pressed={linkFilter === link}
-                    onClick={() => {
-                      setLinkFilter(link);
-                      setCurrentPage(1);
-                    }}
-                    className={`shrink-0 whitespace-nowrap leading-normal rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
-                      linkFilter === link
-                        ? 'bg-red-600 text-white shadow-sm'
-                        : 'text-text-secondary hover:text-text-primary'
-                    }`}
-                  >
-                    {link === 'all' ? 'All Links' : link === 'linked' ? 'Linked' : 'Unlinked'}
-                  </button>
-                ))}
-              </div>
-              {(searchTerm || statusFilter !== 'all' || goalFilter !== 'all' || linkFilter !== 'all') ? (
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-surface-muted border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-red-500"
+              />
+              {searchTerm ? (
                 <button
                   type="button"
+                  aria-label="Clear search"
                   onClick={() => {
                     setSearchTerm('');
-                    setStatusFilter('all');
-                    setGoalFilter('all');
-                    setLinkFilter('all');
                     setCurrentPage(1);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border-default px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <FilterSelect
+                icon={Filter}
+                ariaLabel="Filter by goal"
+                value={goalFilter}
+                onChange={(next) => {
+                  setGoalFilter(next);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Goals' },
+                  ...Object.entries(GOAL_PRESETS).map(([key, g]) => ({ value: key, label: g.label })),
+                ]}
+              />
+              <FilterSelect
+                icon={Filter}
+                ariaLabel="Filter by account link"
+                value={linkFilter}
+                onChange={(next) => {
+                  setLinkFilter(next);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Links' },
+                  { value: 'linked', label: 'Linked' },
+                  { value: 'unlinked', label: 'Unlinked' },
+                ]}
+              />
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 rounded-xl border border-border-default px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent"
                 >
                   <RotateCcw size={12} aria-hidden="true" />
                   Reset filters
                 </button>
               ) : null}
             </div>
-            <div className="hidden md:inline-flex rounded-lg border border-border-subtle bg-surface-muted p-1">
+            <div className="hidden md:inline-flex shrink-0 sm:ml-auto rounded-xl border border-border-subtle bg-surface-muted p-1">
               <button
                 type="button"
                 aria-pressed={viewMode === 'table'}
                 aria-label="Table view"
                 onClick={() => setViewMode('table')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                   viewMode === 'table' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
@@ -1293,7 +1299,7 @@ const [statusFilter, setStatusFilter] = useState('all');
                 aria-pressed={viewMode === 'cards'}
                 aria-label="Cards view"
                 onClick={() => setViewMode('cards')}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                   viewMode === 'cards' ? 'bg-red-600 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
@@ -1302,20 +1308,18 @@ const [statusFilter, setStatusFilter] = useState('all');
               </button>
             </div>
           </div>
-        </div>
-      </Motion.div>
 
       {/* Roster Display */}
       {sortedClients.length === 0 ? (
         <Motion.div {...fadeIn(0.12)}>
-          <div className="card-base p-12 bg-surface text-center rounded-2xl border border-border-subtle">
+          <div className="p-12 text-center">
             <Users size={32} className="mx-auto text-text-muted mb-2" aria-hidden="true" />
             <p className="text-text-muted mb-4">
               {searchTerm || statusFilter !== 'all' || goalFilter !== 'all' || linkFilter !== 'all'
                 ? 'No clients match your filters'
                 : 'No clients yet'}
             </p>
-            {!searchTerm && statusFilter === 'all' && goalFilter === 'all' && linkFilter === 'all' ? (
+            {!hasActiveFilters ? (
               <button
                 type="button"
                 onClick={handleAddClient}
@@ -1343,8 +1347,7 @@ const [statusFilter, setStatusFilter] = useState('all');
           </div>
         </Motion.div>
       ) : (
-        <Motion.div {...fadeIn(0.12)}>
-          <div className="card-base p-6 bg-surface rounded-2xl border border-border-subtle shadow-sm">
+        <>
             <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 ${viewMode === 'table' ? 'md:hidden' : ''}`}>
               {paginatedClients.map((person) => {
                 const targets = computeClientTargets(person);
@@ -1462,34 +1465,34 @@ const [statusFilter, setStatusFilter] = useState('all');
               <table className="w-full text-sm text-left">
                 <thead className="text-text-muted text-[11px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
                   <tr>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-left" aria-sort={sortConfig.key === 'name' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-left" aria-sort={sortConfig.key === 'name' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('name')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Client {renderSortIcon('name')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'age' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'age' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('age')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Age / Gender {renderSortIcon('age')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'weight' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'weight' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('weight')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Weight {renderSortIcon('weight')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Height</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'goal' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center">Height</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'goal' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('goal')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Goal {renderSortIcon('goal')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'target' ? sortConfig.direction : undefined}>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center" aria-sort={sortConfig.key === 'target' ? sortConfig.direction : undefined}>
                       <button type="button" onClick={() => handleSort('target')} className="inline-flex items-center gap-1.5 hover:text-accent">
                         Target {renderSortIcon('target')}
                       </button>
                     </th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-center">Status</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap text-right">Actions</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-center">Status</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1501,7 +1504,7 @@ const [statusFilter, setStatusFilter] = useState('all');
                         className="border-b border-border-subtle/50 hover:bg-surface-muted/50 cursor-pointer"
                         onClick={() => openDetailDrawer(person)}
                       >
-                        <td className="px-4 py-3.5 whitespace-nowrap text-left">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-left">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent font-bold tabular-nums">
                               {getInitials(person.name)}
@@ -1519,22 +1522,22 @@ const [statusFilter, setStatusFilter] = useState('all');
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
                           {person.age || '—'}
                           {person.gender ? <span className="ml-1 text-xs text-text-muted capitalize">· {person.gender === 'male' ? 'M' : 'F'}</span> : null}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
                           {person.weight?.value ? `${person.weight.value} ${person.weight.unit}` : '—'}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums text-text-primary">
                           {person.height?.value ? `${person.height.value} ${person.height.unit}` : '—'}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center">
                           <span className="inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium text-text-secondary border border-border-subtle capitalize">
                             {person.goal ? (GOAL_PRESETS[person.goal]?.label ?? person.goal) : '—'}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center tabular-nums">
                           {targets ? (
                             <>
                               <p className="font-semibold text-accent">{targets.calories.toLocaleString()} kcal</p>
@@ -1542,7 +1545,7 @@ const [statusFilter, setStatusFilter] = useState('all');
                             </>
                           ) : <p className="text-text-muted text-xs">—</p>}
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-center">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-center">
                           <div className="inline-flex flex-wrap items-center justify-center gap-1">
                             {person.linkedUserId ? (
                               <span className="inline-flex rounded-full bg-[rgba(16,185,129,0.14)] px-2 py-0.5 text-xs font-medium text-emerald-600">Linked</span>
@@ -1575,7 +1578,7 @@ const [statusFilter, setStatusFilter] = useState('all');
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                        <td className="px-3 py-3.5 whitespace-nowrap text-right">
                           <div className="inline-flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <button type="button" aria-label={`Inspect ${person.name}`} title="Inspect" onClick={() => openDetailDrawer(person)} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent">
                               <Eye size={16} aria-hidden="true" />
@@ -1628,16 +1631,15 @@ const [statusFilter, setStatusFilter] = useState('all');
                 Showing {sortedClients.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, sortedClients.length)} of {sortedClients.length} {sortedClients.length === 1 ? 'client' : 'clients'}
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Rows per page"
+                <FilterSelect
+                  align="right"
+                  ariaLabel="Rows per page"
+                  minMenuWidth={128}
+                  onChange={(next) => handlePageSize(Number(next))}
+                  placement="auto"
                   value={pageSize}
-                  onChange={(e) => handlePageSize(Number(e.target.value))}
-                  className="rounded-lg border border-border-default bg-surface px-2 py-1.5 text-xs font-medium text-text-primary"
-                >
-                  {[10, 25, 50].map((size) => (
-                    <option key={size} value={size} className="bg-surface text-text-primary">{size} / page</option>
-                  ))}
-                </select>
+                  options={[10, 25, 50].map((size) => ({ value: size, label: `${size} / page` }))}
+                />
                 <button
                   type="button"
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
@@ -1679,9 +1681,11 @@ const [statusFilter, setStatusFilter] = useState('all');
               </div>
             </div>
 
-        </div>
-        </Motion.div>
+        </>
       )}
+
+        </section>
+      </Motion.div>
 
       {/* Slide-Over Client Intelligence Drawer */}
       {typeof document !== 'undefined' ? createPortal(
