@@ -25,6 +25,7 @@ import ClientPage from './pages/ClientPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import OnboardingPage from './pages/OnboardingPage';
+import AuthActionPage from './pages/AuthActionPage';
 import MembershipPage from './pages/MembershipPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import GymLogsPage from './pages/GymLogsPage';
@@ -72,7 +73,8 @@ function LockdownGuard() {
 
   const isGymLogs = location.pathname === '/gym-logs';
   const isUnlockRoute = Boolean(matchPath(UNLOCK_ROUTE_PATTERN, location.pathname));
-  if (isGymLogs || isUnlockRoute) return null;
+  const isAuthAction = location.pathname === '/auth/action';
+  if (isGymLogs || isUnlockRoute || isAuthAction) return null;
 
   return <Navigate to="/gym-logs" replace />;
 }
@@ -100,6 +102,7 @@ export default function App() {
                 }
               />
               <Route path="/legal/terms-and-privacy" element={<LegalTermsPage />} />
+              <Route path="/auth/action" element={<AuthActionPage />} />
               <Route
                 path="/onboarding"
                 element={

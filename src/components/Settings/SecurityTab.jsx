@@ -351,7 +351,8 @@ export default function SecurityTab() {
                 Verified
               </span>
             ) : (
-              <div className="flex flex-wrap items-center gap-2">
+              <>
+                <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={verifying || cooldownActive}
@@ -372,6 +373,10 @@ export default function SecurityTab() {
                   Refresh status
                 </button>
               </div>
+              <p className="mt-1.5 text-[11px] text-text-muted">
+                Check your Spam/Junk folder if the email doesn&apos;t arrive within a minute.
+              </p>
+              </>
             )}
           </div>
           {verifyMessage ? (
