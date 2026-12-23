@@ -11,10 +11,13 @@ import {
   restoreClient,
   linkClientToAccount,
   findVerifiedUserByEmail,
+  syncClientProfile,
+  getUserClient,
 } from '../services/firestoreService';
 import { ACTIVITY_LEVELS, GOAL_PRESETS, UNITS } from '../utils/constants';
 import { validateAlphabeticName, validateClientInputs, validateEmail } from '../utils/validators';
 import { kgToLb, lbToKg, cmToFt, ftToCm, calculateAll } from '../utils/calculators';
+import { computeClientProfileDiff } from '../utils/clientSync';
 import ConfirmModal from '../components/Common/ConfirmModal';
 import toast from 'react-hot-toast';
 import { useTheme } from '../context/useTheme';
@@ -22,7 +25,7 @@ import { AnimatePresence, motion as Motion, useReducedMotion } from 'motion/reac
 import {
   Archive, ArchiveRestore, ArrowLeftRight, ArrowUp, ArrowUpDown, ArrowDown,
   Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flame, LayoutGrid, Link2,
-  List, Pencil, Plus, RotateCcw, Search, ShieldCheck, UserCheck, Users, X,
+  List, Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, UserCheck, Users, X,
 } from 'lucide-react';
 
 const CTRL_CHAR_CODES = [
@@ -159,6 +162,9 @@ export default function ClientPage() {
   const { activeUserId, activeUserData, switchToUser, switchToMainAccount } = useActiveUser();
   const navigate = useNavigate();
   const [clients, setClients] = useState([]);
+  const [linkedProfilesById, setLinkedProfilesById] = useState({});
+  const [syncModalClient, setSyncModalClient] = useState(null);
+  const driftCheckSeqRef = useRef(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -253,6 +259,55 @@ const [statusFilter, setStatusFilter] = useState('all');
     setFormErrors({ name: '', email: '', age: '', weight: '', height: '', goal: '' });
     setNameError('');
   };
+
+  const closeSyncModal = () => {
+    setSyncModalClient(null);
+  };
+
+  const handleSyncLatest = async () => {
+    const target = syncModalClient;
+    if (!target?.id || !target.linkedUserId) return;
+    const diff = clientDiffsById[target.id];
+    if (!diff?.hasDrift || Object.keys(diff.patch || {}).length === 0) return;
+    try {
+      const result = await syncClientProfile(target.id, target.linkedUserId, diff.patch);
+      if (result.updated) {
+        setClients((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? { ...c, ...diff.patch, updatedAt: new Date().toISOString(), lastSyncedAt: new Date().toISOString() }
+              : c
+          )
+        );
+        await fetchData({ silent: true });
+        toast.success(`Synced latest profile for ${target.name}`);
+      } else {
+        toast.error('Nothing to sync');
+      }
+      closeSyncModal();
+    } catch (err) {
+      if (err?.code === 'sync-target-mismatch') {
+        toast.error('Sync target mismatch — refresh and try again.');
+      } else {
+        toast.error('Failed to sync latest profile');
+      }
+      closeSyncModal();
+    }
+  };
+
+  useEffect(() => {
+    if (!syncModalClient) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (e) => {
+      if (e.key === 'Escape') closeSyncModal();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [syncModalClient]);
 
   const handleOpenModal = () => {
     setShowModal(true);
@@ -473,6 +528,29 @@ const [statusFilter, setStatusFilter] = useState('all');
       const clientsData = await getClients(user.uid, { includeArchived: showArchived });
       if (!mountedRef.current) return;
       setClients(clientsData);
+      try {
+        const seq = (driftCheckSeqRef.current += 1);
+        const linkedUids = [
+          ...new Set(
+            clientsData
+              .filter((c) => c.status !== 'archived' && c.linkedUserId)
+              .map((c) => c.linkedUserId)
+          ),
+        ];
+        const results = await Promise.allSettled(linkedUids.map((uid) => getUserClient(uid)));
+        if (!mountedRef.current) return;
+        if (seq !== driftCheckSeqRef.current) return;
+        const profiles = {};
+        linkedUids.forEach((uid, index) => {
+          const entry = results[index];
+          if (entry.status !== 'fulfilled') return;
+          const doc = entry.value;
+          if (doc) profiles[uid] = doc;
+        });
+        setLinkedProfilesById(profiles);
+      } catch {
+        // Drift check failures fail silently.
+      }
     } catch {
       console.error('Failed to load clients');
       if (mountedRef.current) toast.error('Failed to load data');
@@ -908,6 +986,18 @@ const [statusFilter, setStatusFilter] = useState('all');
     return clients.find((c) => c.id === drawerClient.id) || drawerClient;
   }, [drawerClient, clients]);
 
+  const clientDiffsById = useMemo(() => {
+    const map = {};
+    clients.forEach((client) => {
+      const linkedUid = client.linkedUserId;
+      if (!linkedUid) return;
+      const userDoc = linkedProfilesById[linkedUid];
+      if (!userDoc) return;
+      map[client.id] = computeClientProfileDiff(client, userDoc, null);
+    });
+    return map;
+  }, [clients, linkedProfilesById]);
+
   const modalPreview = useMemo(() => {
     const targets = computeClientTargets({
       age: form.age,
@@ -978,6 +1068,19 @@ const [statusFilter, setStatusFilter] = useState('all');
                 Switch Back
               </button>
             )}
+            <button
+              type="button"
+              aria-label="Refresh roster and check linked updates"
+              title="Refresh roster and check linked updates"
+              disabled={isRefreshing || loading}
+              onClick={() => {
+                setIsRefreshing(true);
+                fetchData({ silent: true });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-default bg-surface px-3 py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            </button>
             <button
               type="button"
               aria-pressed={showArchived}
@@ -1271,6 +1374,24 @@ const [statusFilter, setStatusFilter] = useState('all');
                         ) : (
                           <span className="inline-flex rounded-full bg-[rgba(245,158,11,0.14)] px-2 py-0.5 text-xs font-medium text-amber-600">Unlinked</span>
                         )}
+                        {person.linkedUserId && clientDiffsById[person.id]?.hasDrift ? (
+                          <button
+                            type="button"
+                            aria-label={`Review out-of-sync fields for ${person.name}`}
+                            title={(() => {
+                              const diff = clientDiffsById[person.id];
+                              const labels = diff.changes.map((c) => c.label).join(', ');
+                              return `Member updated: ${labels} — click to review & sync`;
+                            })()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSyncModalClient(person);
+                            }}
+                            className="inline-flex rounded-full bg-[rgba(59,130,246,0.14)] px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 transition-colors hover:bg-[rgba(59,130,246,0.24)]"
+                          >
+                            Out of sync
+                          </button>
+                        ) : null}
                         {person.status === 'archived' && <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2 py-0.5 text-xs font-medium text-text-secondary">Archived</span>}
                         {activeUserId === person.id && <span className="inline-flex rounded-full border border-red-500/50 px-2 py-0.5 text-xs font-medium text-red-600">Active</span>}
                       </div>
@@ -1320,6 +1441,9 @@ const [statusFilter, setStatusFilter] = useState('all');
                     <div className="mt-auto pt-4 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                       <button type="button" aria-label={`Inspect ${person.name}`} title="Inspect" onClick={() => openDetailDrawer(person)} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"><Eye size={16} aria-hidden="true" /></button>
                       <button type="button" aria-label={`Edit ${person.name}`} title="Edit" onClick={() => handleEditClient(person)} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"><Pencil size={16} aria-hidden="true" /></button>
+                      {person.linkedUserId && clientDiffsById[person.id]?.hasDrift ? (
+                        <button type="button" aria-label={`Sync latest profile for ${person.name}`} title="Sync latest" onClick={(e) => { e.stopPropagation(); setSyncModalClient(person); }} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"><RefreshCw size={16} aria-hidden="true" /></button>
+                      ) : null}
                       <button type="button" aria-label={`Switch to ${person.name}`} title="Switch" onClick={() => handleSwapAccount(person)} disabled={person.status === 'archived'} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed"><ArrowLeftRight size={16} aria-hidden="true" /></button>
                       {!person.linkedUserId && person.email && (
                         <button type="button" aria-label={`Link account for ${person.name}`} title="Link" onClick={() => handleLinkAccount(person)} disabled={saving || archiving} className="p-2 rounded-lg border border-emerald-500/30 bg-[rgba(16,185,129,0.08)] text-emerald-600 transition-colors hover:bg-[rgba(16,185,129,0.16)] disabled:opacity-40 disabled:cursor-not-allowed"><Link2 size={16} aria-hidden="true" /></button>
@@ -1425,6 +1549,24 @@ const [statusFilter, setStatusFilter] = useState('all');
                             ) : (
                               <span className="inline-flex rounded-full bg-[rgba(245,158,11,0.14)] px-2 py-0.5 text-xs font-medium text-amber-600">Unlinked</span>
                             )}
+                            {person.linkedUserId && clientDiffsById[person.id]?.hasDrift ? (
+                              <button
+                                type="button"
+                                aria-label={`Review out-of-sync fields for ${person.name}`}
+                                title={(() => {
+                                  const diff = clientDiffsById[person.id];
+                                  const labels = diff.changes.map((c) => c.label).join(', ');
+                                  return `Member updated: ${labels} — click to review & sync`;
+                                })()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSyncModalClient(person);
+                                }}
+                                className="inline-flex rounded-full bg-[rgba(59,130,246,0.14)] px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 transition-colors hover:bg-[rgba(59,130,246,0.24)]"
+                              >
+                                Out of sync
+                              </button>
+                            ) : null}
                             {person.status === 'archived' ? (
                               <span className="inline-flex rounded-full bg-surface-muted border border-border-subtle px-2 py-0.5 text-xs font-medium text-text-secondary">Archived</span>
                             ) : null}
@@ -1441,6 +1583,20 @@ const [statusFilter, setStatusFilter] = useState('all');
                             <button type="button" aria-label={`Edit ${person.name}`} title="Edit" onClick={() => handleEditClient(person)} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent">
                               <Pencil size={16} aria-hidden="true" />
                             </button>
+                            {person.linkedUserId && clientDiffsById[person.id]?.hasDrift ? (
+                              <button
+                                type="button"
+                                aria-label={`Sync latest profile for ${person.name}`}
+                                title="Sync latest"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSyncModalClient(person);
+                                }}
+                                className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                              >
+                                <RefreshCw size={16} aria-hidden="true" />
+                              </button>
+                            ) : null}
                             <button type="button" aria-label={`Switch to ${person.name}`} title="Switch" onClick={() => handleSwapAccount(person)} disabled={person.status === 'archived'} className="p-2 rounded-lg border border-border-default bg-surface text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed">
                               <ArrowLeftRight size={16} aria-hidden="true" />
                             </button>
@@ -1629,6 +1785,23 @@ const [statusFilter, setStatusFilter] = useState('all');
                     </div>
 
                     <div>
+                      {(() => {
+                        const drawerDiff = activeDrawerClient && clientDiffsById[activeDrawerClient.id];
+                        if (!drawerDiff?.hasDrift) return null;
+                        const labels = drawerDiff.changes.map((c) => c.label).join(', ');
+                        return (
+                          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-blue-500/30 bg-[rgba(59,130,246,0.08)] px-3 py-2 text-xs text-blue-600 dark:text-blue-400">
+                            <span>Member updated {drawerDiff.changes.length} {drawerDiff.changes.length === 1 ? 'field' : 'fields'} ({labels})</span>
+                            <button
+                              type="button"
+                              onClick={() => setSyncModalClient(activeDrawerClient)}
+                              className="rounded-lg border border-blue-500/30 px-2 py-0.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400 transition-colors hover:bg-[rgba(59,130,246,0.16)]"
+                            >
+                              Sync Latest
+                            </button>
+                          </div>
+                        );
+                      })()}
                       <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Body Metrics</p>
                       <div className="grid grid-cols-2 gap-3 tabular-nums">
                         <div className="rounded-xl border border-border-subtle bg-surface-muted/40 p-3">
@@ -1795,6 +1968,89 @@ const [statusFilter, setStatusFilter] = useState('all');
         </AnimatePresence>,
         document.body
       ) : null}
+
+      {syncModalClient && typeof document !== 'undefined' ? createPortal((
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/60 backdrop-blur-sm p-4 sm:p-6"
+          onClick={closeSyncModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sync-modal-title"
+        >
+          <div
+            className="my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-lg rounded-2xl bg-surface border border-border-subtle p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h2 id="sync-modal-title" className="text-lg font-bold text-text-primary">Sync Latest Profile</h2>
+              <button type="button" aria-label="Close sync preview" onClick={closeSyncModal} className="p-2 rounded-lg hover:bg-surface-subtle text-text-secondary hover:text-accent transition-colors">
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+            {(() => {
+              const target = syncModalClient;
+              const diff = clientDiffsById[target?.id];
+              if (!diff) return <p className="text-sm text-text-muted">No drift data available.</p>;
+              return (
+                <div className="space-y-4">
+                  {diff.isUnverified ? (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      Warning: the linked account isn&apos;t marked email-verified.
+                    </p>
+                  ) : null}
+                  <div className="overflow-x-auto rounded-lg border border-border-subtle">
+                    <table className="w-full text-xs text-left">
+                      <thead className="text-text-muted text-[10px] font-semibold uppercase tracking-[0.14em] border-b border-border-subtle">
+                        <tr>
+                          <th className="px-3 py-2">Field</th>
+                          <th className="px-3 py-2">Current Roster</th>
+                          <th className="px-3 py-2">Member Account</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {diff.changes.map((change) => (
+                          <tr key={change.key} className="border-b border-border-subtle/50 last:border-0">
+                            <td className="px-3 py-2 text-text-secondary">{change.label}</td>
+                            <td className="px-3 py-2 text-text-primary">{String(change.fromDisplay ?? '—')}</td>
+                            <td className="px-3 py-2 text-accent font-medium">{String(change.toDisplay ?? '—')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {(() => {
+                    const before = computeClientTargets(target);
+                    const afterClient = { ...target, ...diff.patch };
+                    const after = computeClientTargets(afterClient);
+                    const beforeCal = Number(before?.calories) || 0;
+                    const afterCal = Number(after?.calories) || 0;
+                    if (beforeCal > 0 && afterCal > 0) {
+                      return (
+                        <p className="text-xs text-text-muted tabular-nums">
+                          Calorie target: {beforeCal.toLocaleString()} → {afterCal.toLocaleString()} kcal/day
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={closeSyncModal} className="rounded-lg border border-border-default px-4 py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-accent">
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSyncLatest}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-500"
+                    >
+                      Sync Latest
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      ), document.body) : null}
 
       {/* Client Form Modal */}
       {showModal && typeof document !== 'undefined' ? createPortal((

@@ -2442,6 +2442,54 @@ export const markStatsConfigured = async (uid) => {
   }
 };
 
+const SYNC_ALLOWLIST = ['name', 'gender', 'age', 'weight', 'height', 'activityLevel', 'goal'];
+
+export const syncClientProfile = async (clientId, expectedLinkedUserId, fieldsPatch) => {
+  const ownerId = auth.currentUser?.uid;
+  if (!clientId || !expectedLinkedUserId || !ownerId) {
+    const error = new Error('A client ID, linked user ID, and signed-in admin are required to sync.');
+    error.code = 'sync-target-mismatch';
+    throw error;
+  }
+  const clientRef = doc(db, 'clients', clientId);
+  const snap = await getDoc(clientRef);
+  if (!snap.exists()) {
+    const error = new Error('Client record not found.');
+    error.code = 'sync-target-mismatch';
+    throw error;
+  }
+  const existingData = snap.data() || {};
+  if (existingData.ownerId !== ownerId || existingData.linkedUserId !== expectedLinkedUserId) {
+    const error = new Error('Sync target mismatch: client does not belong to this admin or is not linked to the expected member.');
+    error.code = 'sync-target-mismatch';
+    throw error;
+  }
+  if (!fieldsPatch || typeof fieldsPatch !== 'object' || Array.isArray(fieldsPatch)) {
+    return { updated: false };
+  }
+
+  const allowedPatch = {};
+  SYNC_ALLOWLIST.forEach((key) => {
+    if (
+      Object.prototype.hasOwnProperty.call(fieldsPatch, key) &&
+      fieldsPatch[key] !== undefined &&
+      fieldsPatch[key] !== null
+    ) {
+      allowedPatch[key] = fieldsPatch[key];
+    }
+  });
+  if (Object.keys(allowedPatch).length === 0) {
+    return { updated: false };
+  }
+  const writePayload = {
+    ...allowedPatch,
+    updatedAt: serverTimestamp(),
+    lastSyncedAt: serverTimestamp(),
+  };
+  await updateDoc(clientRef, writePayload);
+  return { updated: true, updatedFields: Object.keys(allowedPatch) };
+};
+
 export const saveOnboardingProgress = async (uid, patch) => {
   if (!uid || !patch || typeof patch !== 'object') return false;
   try {
