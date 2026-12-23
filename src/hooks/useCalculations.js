@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { calculateAll } from '../utils/calculators';
 
 const DEFAULT_CACHE_KEY = 'fitcalc_inputs';
@@ -20,7 +20,7 @@ export function useCalculations(options = {}) {
     persist = true,
   } = options;
 
-  const [inputs, setInputs] = useState(() => {
+  const readInputs = () => {
     if (!persist || !cacheKey) return defaultInputs;
 
     try {
@@ -29,13 +29,25 @@ export function useCalculations(options = {}) {
     } catch {
       return defaultInputs;
     }
-  });
+  };
+
+  const [inputs, setInputs] = useState(readInputs);
+  const prevCacheKeyRef = useRef(cacheKey);
+
+  useEffect(() => {
+    setInputs(readInputs());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
 
   const results = useMemo(() => calculateAll(inputs), [inputs]);
 
   // Recalculate whenever inputs change
   useEffect(() => {
     if (!persist || !cacheKey) return;
+    if (prevCacheKeyRef.current !== cacheKey) {
+      prevCacheKeyRef.current = cacheKey;
+      return;
+    }
     localStorage.setItem(cacheKey, JSON.stringify(inputs));
   }, [inputs, cacheKey, persist]);
 

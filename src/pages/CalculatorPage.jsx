@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Info,
   RotateCcw,
   Search,
   Target,
@@ -20,6 +21,7 @@ import {
   saveCalculation,
   setUserGoal,
   getCalculations,
+  getUserClient,
   getUserGoal,
   deleteCalculation,
   updateUserClient,
@@ -71,8 +73,12 @@ export default function CalculatorPage() {
   const { theme } = useTheme();
   const { activeUserId } = useActiveUser();
   const isClientView = Boolean(activeUserId && activeUserId !== user?.uid);
+  const currentUserId = activeUserId || user?.uid;
+  const calcCacheKey = currentUserId
+    ? `fitcalc_calculator_inputs_${currentUserId}`
+    : 'fitcalc_calculator_inputs_guest';
   const { inputs, results, updateInput, setAllInputs } = useCalculations({
-    cacheKey: 'fitcalc_calculator_inputs',
+    cacheKey: calcCacheKey,
   });
   const [entryName, setEntryName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -94,8 +100,16 @@ export default function CalculatorPage() {
   const weightRef = useRef(null);
   const heightRef = useRef(null);
   const mountedRef = useRef(true);
-
-  const currentUserId = activeUserId || user?.uid;
+  const prefillRef = useRef(false);
+  const [profileDoc, setProfileDoc] = useState(null);
+  const hasRealProfileStats = Boolean(
+    profileDoc &&
+      profileDoc.statsConfigured !== false &&
+      (profileDoc.gender === 'male' || profileDoc.gender === 'female') &&
+      Number(profileDoc.age) > 0 &&
+      Number(profileDoc.weight?.value) > 0 &&
+      Number(profileDoc.height?.value) > 0
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -103,6 +117,61 @@ export default function CalculatorPage() {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (!currentUserId) {
+        if (!cancelled) setProfileDoc(null);
+        return;
+      }
+      try {
+        const doc = await getUserClient(currentUserId);
+        if (!cancelled) setProfileDoc(doc || null);
+      } catch {
+        if (!cancelled) setProfileDoc(null);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!hasRealProfileStats) return undefined;
+    if (prefillRef.current) return undefined;
+    if (loadedRecord) return undefined;
+    let hasExisting = false;
+    try {
+      hasExisting = Boolean(localStorage.getItem(calcCacheKey));
+    } catch {
+      hasExisting = false;
+    }
+    if (hasExisting) return undefined;
+    prefillRef.current = true;
+    const unitWeight = profileDoc?.weight?.unit === 'lb' ? 'lb' : 'kg';
+    const unitHeight = profileDoc?.height?.unit === 'ft' ? 'ft' : 'cm';
+    const activityValid =
+      profileDoc?.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === profileDoc.activityLevel)
+        ? profileDoc.activityLevel
+        : 'moderate';
+    const goalValid =
+      profileDoc?.goal && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, profileDoc.goal)
+        ? profileDoc.goal
+        : 'maintain';
+    setAllInputs({
+      gender: profileDoc?.gender === 'male' || profileDoc?.gender === 'female' ? profileDoc.gender : 'male',
+      age: Number(profileDoc?.age) > 0 ? Number(profileDoc.age) : 25,
+      weight: Number(profileDoc?.weight?.value) > 0 ? Number(profileDoc.weight.value) : 70,
+      weightUnit: unitWeight,
+      height: Number(profileDoc?.height?.value) > 0 ? Number(profileDoc.height.value) : 170,
+      heightUnit: unitHeight,
+      activityLevel: activityValid,
+      goal: goalValid,
+    });
+    return undefined;
+  }, [profileDoc, calcCacheKey, loadedRecord, hasRealProfileStats, setAllInputs]);
 
   const fetchHistory = useCallback(async () => {
     if (!currentUserId) {
@@ -246,8 +315,41 @@ export default function CalculatorPage() {
     const syncProfileGoal = async () => {
       if (isClientView) return;
       try {
-        await updateUserClient(currentUserId, { goal: safeGoal });
-        await markStatsConfigured(currentUserId);
+        const isPersonalUnconfigured = !hasRealProfileStats && !entryName.trim();
+        const payload = { goal: safeGoal };
+        if (isPersonalUnconfigured) {
+          const ageNum = Number(inputs.age);
+          const weightNum = Number(inputs.weight);
+          const heightNum = Number(inputs.height);
+          if (inputs.gender === 'male' || inputs.gender === 'female') payload.gender = inputs.gender;
+          if (Number.isFinite(ageNum) && ageNum > 0) payload.age = ageNum;
+          if (Number.isFinite(weightNum) && weightNum > 0) {
+            payload.weight = { value: weightNum, unit: inputs.weightUnit === 'lb' ? 'lb' : 'kg' };
+          }
+          if (Number.isFinite(heightNum) && heightNum > 0) {
+            payload.height = { value: heightNum, unit: inputs.heightUnit === 'ft' ? 'ft' : 'cm' };
+          }
+          if (inputs.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === inputs.activityLevel)) {
+            payload.activityLevel = inputs.activityLevel;
+          }
+        }
+        await updateUserClient(currentUserId, payload);
+        const markAllowed = !entryName.trim() || hasRealProfileStats;
+        if (markAllowed) await markStatsConfigured(currentUserId);
+        if (isPersonalUnconfigured) {
+          setProfileDoc((prev) => ({
+            ...prev,
+            statsConfigured: true,
+            gender: payload.gender ?? prev?.gender,
+            age: payload.age ?? prev?.age,
+            weight: payload.weight ?? prev?.weight,
+            height: payload.height ?? prev?.height,
+            activityLevel: payload.activityLevel ?? prev?.activityLevel,
+            goal: safeGoal,
+          }));
+        } else {
+          setProfileDoc((prev) => (prev ? { ...prev, goal: safeGoal } : prev));
+        }
       } catch {
         console.error('Failed to sync profile goal');
       }
@@ -661,6 +763,32 @@ export default function CalculatorPage() {
     toast.success('Calculation loaded for editing');
   };
 
+  const handleLoadProfile = () => {
+    if (!hasRealProfileStats || !profileDoc) return;
+    const unitWeight = profileDoc?.weight?.unit === 'lb' ? 'lb' : 'kg';
+    const unitHeight = profileDoc?.height?.unit === 'ft' ? 'ft' : 'cm';
+    const activityValid =
+      profileDoc?.activityLevel && ACTIVITY_LEVELS.some((l) => l.value === profileDoc.activityLevel)
+        ? profileDoc.activityLevel
+        : 'moderate';
+    const goalValid =
+      profileDoc?.goal && Object.prototype.hasOwnProperty.call(GOAL_PRESETS, profileDoc.goal)
+        ? profileDoc.goal
+        : 'maintain';
+    setAllInputs({
+      gender: profileDoc?.gender === 'male' || profileDoc?.gender === 'female' ? profileDoc.gender : 'male',
+      age: Number(profileDoc?.age) > 0 ? Number(profileDoc.age) : 25,
+      weight: Number(profileDoc?.weight?.value) > 0 ? Number(profileDoc.weight.value) : 70,
+      weightUnit: unitWeight,
+      height: Number(profileDoc?.height?.value) > 0 ? Number(profileDoc.height.value) : 170,
+      heightUnit: unitHeight,
+      activityLevel: activityValid,
+      goal: goalValid,
+    });
+    setLoadedRecord(null);
+    toast.success('Loaded your saved profile stats');
+  };
+
   const handleDeleteClick = (record) => {
     setDeleteModal({
       open: true,
@@ -720,7 +848,26 @@ export default function CalculatorPage() {
       <div className="grid lg:grid-cols-2 gap-8">
         <Motion.div {...fadeIn(0.05)} className="space-y-6 self-start">
           <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm space-y-5">
-            <h2 className="text-lg font-semibold text-text-primary">Your Details</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold text-text-primary">Your Details</h2>
+              {hasRealProfileStats ? (
+                <button
+                  type="button"
+                  onClick={handleLoadProfile}
+                  className="border border-border-default bg-surface-muted px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors rounded-lg hover:border-accent hover:text-accent"
+                >
+                  Load from Profile
+                </button>
+              ) : null}
+            </div>
+            {!isClientView && !hasRealProfileStats ? (
+              <div className="flex items-start gap-2 rounded-xl border border-border-subtle bg-surface-muted px-3 py-2 text-xs text-text-secondary">
+                <Info size={14} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />
+                <span>
+                  Previewing sample stats — enter your own numbers and save to update your Dashboard and Profile.
+                </span>
+              </div>
+            ) : null}
 
             <form
               noValidate
